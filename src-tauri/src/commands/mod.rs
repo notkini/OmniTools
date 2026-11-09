@@ -3,4 +3,5 @@
 
 pub mod hash;
 pub mod image;
+pub mod pdf;
 pub mod rename;

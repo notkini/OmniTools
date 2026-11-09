@@ -28,6 +28,15 @@ export interface FileQueueItem {
   message?: string;
   /** Per-file save state (Image Converter). */
   saveState?: SaveState;
+  /** Staged outputs for rows that produced several files from one input
+   * (PDF tools). Rendered as one save button per output, each carrying its
+   * own save state. */
+  outputs?: readonly {
+    stagedFileId: string;
+    name: string;
+    label: string;
+    saveState?: SaveState;
+  }[];
 }
 
 const STATUS_LABELS = {
@@ -128,6 +137,27 @@ export function FileQueue({ items, onCopyHex, onCopyPath, onSave, onRemove }: Fi
               )}
             </IconButton>
           ) : null}
+          {item.outputs && onSave
+            ? item.outputs.map((output) => (
+                <IconButton
+                  key={output.stagedFileId}
+                  label={
+                    output.saveState === "saved"
+                      ? `${output.name} saved`
+                      : `Save ${output.name} (${output.label})…`
+                  }
+                  className="row-save-button"
+                  disabled={output.saveState === "saving" || output.saveState === "saved"}
+                  onClick={() => void onSave(output.stagedFileId)}
+                >
+                  {output.saveState === "saved" ? (
+                    <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Save size={14} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                </IconButton>
+              ))
+            : null}
           {onRemove ? (
             <IconButton
               label={`Remove ${item.name} from queue`}

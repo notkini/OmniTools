@@ -5,7 +5,6 @@ mod commands;
 mod error;
 mod paths;
 mod processing;
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -27,6 +26,10 @@ pub fn run() {
             commands::rename::plan_rename,
             commands::rename::apply_rename,
             commands::rename::undo_rename,
+            commands::pdf::pdf_info,
+            commands::pdf::pdf_batch_files,
+            commands::pdf::pdf_cancel,
+            commands::pdf::pdf_merge,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

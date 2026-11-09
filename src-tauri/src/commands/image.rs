@@ -62,9 +62,9 @@ pub enum SaveOutcome {
 }
 
 /// Live batch cancellation flags (per job id).
-static JOB_CANCELS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+pub(crate) static JOB_CANCELS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
 
-fn job_cancels() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
+pub(crate) fn job_cancels() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
     JOB_CANCELS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 

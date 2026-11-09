@@ -30,8 +30,20 @@ export interface QueueRow {
   stagedFileId?: string;
   /** Output path for converted files (Image Converter). */
   outputPath?: string;
+  /** Staged outputs for rows that produce several files from one input
+   * (PDF split/extract/etc.). Save buttons key on each `stagedFileId`. */
+  outputs?: readonly QueueOutput[];
   /** Per-file error message for status "error". */
   message?: string;
+}
+
+/** One staged PDF output of an input row (mirrors Rust `OutputEntry`). */
+export interface QueueOutput {
+  stagedFileId: string;
+  outputPath: string;
+  /** Human label of what the output holds, e.g. "pages 1-3". */
+  label: string;
+  pageCount: number;
 }
 
 export interface QueueTotals {
@@ -97,6 +109,32 @@ export type ImageOutcome =
     }
   | { kind: "failed"; path: string; error: { code: AppErrorCode; message: string } }
   | { kind: "canceled"; path: string };
+
+/** Wire shape of `pdf_batch_files`' authoritative return value
+ * (Rust `PdfOutcome`: tag "kind", camelCase fields). */
+export type PdfOutcome =
+  | {
+      kind: "completed";
+      path: string;
+      outputs: readonly {
+        stagedFileId: string;
+        outputPath: string;
+        label: string;
+        pageCount: number;
+      }[];
+    }
+  | { kind: "failed"; path: string; error: { code: AppErrorCode; message: string } }
+  | { kind: "canceled"; path: string };
+
+/** Wire shape of `omnitools://pdf-progress` payloads. */
+export interface PdfProgressPayload {
+  jobId: string;
+  path: string;
+  phase: "started" | "completed" | "error" | "canceled";
+  outputCount?: number;
+  code?: string;
+  message?: string;
+}
 
 export type QueueInvoke = (
   command: string,
@@ -229,7 +267,7 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
             jobId: runJobId,
             paths,
             ...extraArgs,
-        })) as readonly ImageOutcome[];
+        })) as readonly (ImageOutcome | PdfOutcome)[];
         reconcile(pendingRows, outcomes, paths);
         phase = "finished";
       } catch (error) {
@@ -274,31 +312,43 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
     },
   };
 
-  const applyProgress = (event: HashProgressPayload | ImageProgressPayload) => {
+  const applyProgress = (
+    event: HashProgressPayload | ImageProgressPayload | PdfProgressPayload,
+  ) => {
     switch (event.phase) {
       case "started":
         patchRow(event.path, (row) => ({ ...row, status: "running" }));
         break;
       case "completed":
-        patchRow(event.path, (row) => ({
-          ...row,
-          status: "done",
-          // Hash progress uses hex/sizeBytes; image progress uses outputPath/outputSizeBytes/format/dimensions.
-          ...(event as ImageProgressPayload).outputPath !== undefined
-            ? { outputPath: (event as ImageProgressPayload).outputPath }
-            : { hex: (event as HashProgressPayload).hex },
-          ...(event as ImageProgressPayload).outputSizeBytes !== undefined
-            ? { sizeBytes: (event as ImageProgressPayload).outputSizeBytes }
-            : { sizeBytes: (event as HashProgressPayload).sizeBytes },
-          ...((event as ImageProgressPayload).format !== undefined
-            ? { format: (event as ImageProgressPayload).format! }
-            : {}),
-          ...((event as ImageProgressPayload).width !== undefined &&
-          (event as ImageProgressPayload).height !== undefined
-            ? { dimensions: `${(event as ImageProgressPayload).width} × ${(event as ImageProgressPayload).height}` }
-            : {}),
-          message: undefined,
-        }));
+        patchRow(event.path, (row) => {
+          const eventHasMetadata =
+            (event as ImageProgressPayload).outputPath !== undefined ||
+            (event as HashProgressPayload).hex !== undefined;
+          if (!eventHasMetadata) {
+            // PDF progress carries no output metadata — completed rows
+            // reconcile from the command's authoritative return value.
+            return { ...row, status: "done", message: undefined };
+          }
+          return {
+            ...row,
+            status: "done",
+            // Hash progress uses hex/sizeBytes; image progress uses outputPath/outputSizeBytes/format/dimensions.
+            ...(event as ImageProgressPayload).outputPath !== undefined
+              ? { outputPath: (event as ImageProgressPayload).outputPath }
+              : { hex: (event as HashProgressPayload).hex },
+            ...(event as ImageProgressPayload).outputSizeBytes !== undefined
+              ? { sizeBytes: (event as ImageProgressPayload).outputSizeBytes }
+              : { sizeBytes: (event as HashProgressPayload).sizeBytes },
+            ...((event as ImageProgressPayload).format !== undefined
+              ? { format: (event as ImageProgressPayload).format! }
+              : {}),
+            ...((event as ImageProgressPayload).width !== undefined &&
+            (event as ImageProgressPayload).height !== undefined
+              ? { dimensions: `${(event as ImageProgressPayload).width} × ${(event as ImageProgressPayload).height}` }
+              : {}),
+            message: undefined,
+          };
+        });
         break;
       case "error":
         patchRow(event.path, (row) => ({
@@ -317,7 +367,7 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
   /** Final authoritative reconciliation from the command's return value. */
   const reconcile = (
     pendingRows: readonly QueueRow[],
-    outcomes: readonly (HashOutcome | ImageOutcome)[],
+    outcomes: readonly (HashOutcome | ImageOutcome | PdfOutcome)[],
     batchPaths: readonly string[],
   ) => {
     const reported = new Set<string>();
@@ -326,6 +376,22 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
       if (!batchPaths.includes(outcome.path)) continue;
       reported.add(outcome.path);
       patchRow(outcome.path, (row) => {
+        if ("outputs" in outcome) {
+          // PdfOutcome — one input row carries several staged outputs
+          // (split/extract/rotate/reorder). Save buttons key per output.
+          const outputs = outcome.outputs;
+          return {
+            ...row,
+            status: "done",
+            outputs: (Array.isArray(outputs) ? outputs : []).map((output) => ({
+              stagedFileId: output.stagedFileId,
+              outputPath: output.outputPath,
+              label: output.label,
+              pageCount: output.pageCount,
+            })),
+            message: undefined,
+          };
+        }
         if (outcome.kind === "completed") {
           if ("outputPath" in outcome && "stagedFileId" in outcome) {
             // ImageOutcome — camelCase wire fields (see type above). The

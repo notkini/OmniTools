@@ -18,7 +18,21 @@ Free, open-source, offline-first desktop application for Windows and Linux. Buil
 | 3 | Universal search and tool registry | **Complete** (2026-11-02) — registry single source of truth; in-app hash router (React Router deliberately skipped: one flat destination level, documented in `src/app/router.ts`); Ctrl+K/Ctrl+P palette with ARIA combobox + keyboard flows; About registered as first tool entry; scratch-tool exercise verified (new tool = its folder + registry import only); 33 vitest tests + tsc + clippy/fmt/test + token gate green; dev launch + HMR verified. Recents/favorites deferred to M4 (fake with one registered entry) |
 | 4 | First fully functional utility (File Hasher) | **Complete** (2026-11-02) — committed at `7334ecb`; verified locally: cargo test (46 passed), cargo clippy/fmt clean, npm test (55 passed), npm run build clean, tauri dev launches. |
 | 5 | Additional MVP tools (Image Converter, Batch Rename, PDF Merge/Split) | **In progress** - Image Converter conversion-failure fixed (2026-11-03): root causes were IPC casing mismatches on both IPC directions (opts/args sent snake_case to camelCase serde/Tauri contracts and read back wrong), `staged_file_id` lookups pointing at non-existent files (staging rewritten to a per-batch registry), and a per-render queue store. Now: cargo test 76/76 (incl. a real-fixture matrix over `test-images/`: all 4 format directions, batch, resize bounding box, no-clobber dup names, invalid input, cancellation, save-verification), clippy/fmt clean, npm test 80/80, npm run build clean, tauri dev launches clean (dev launch + no-load errors verified; interactive UI walkthrough pending user pass). **Batch Rename implemented (2026-11-05):** rewritten `commands/rename.rs` on top of the pure planner — disk-occupied targets downgraded in dry run, dependency-ordered apply with temp-name cycle breaks (swaps/rotations), two-step case-only renames (real, not fake), immediate pre-mutation overwrite rechecks, session-only undo journal (reverse order, size-change guard, failed entries stay retryable). Frontend rebuilt (BatchRename/OperationBuilder/RenamePreview + tests) against the real wire contract: debounced stale-guarded preview, per-row skip by path, Apply adopts Rust-returned paths, Undo enabled only after a successful rename with a "lost on close" note; no Cancel control. Plans/preview never compute names in TypeScript. Verified: cargo test 127/127, clippy/fmt/check clean, npm test 102/102, npm run build clean, `tauri dev` smoke launch OK, registry slot + `docs/ADDING_A_TOOL.md` route doc corrected; multi-file rename/conflict/skip/undo/case-only behaviour exercised on Windows via on-disk Rust tests (UI interaction walkthrough pending user pass). PDF Merge/Split not started. |
-| 6 | Testing, packaging, and release preparation | Not started |
+| 6 | PDF Essentials (PDF Merge, Split, Extract, Rotate, Reorder, PDF↔Images) | **In progress — implemented and verified at code level (2026-11-06)**: `lopdf 0.47.0` engine added to `processing/pdfops.rs` (`pdf_batch` worker pool + `merge_pdfs` + range/order parsing, fixture PDFs generated in tests via lopdf, 26 Rust tests); `commands/pdf.rs` (`pdf_info`, `pdf_batch_files`, `pdf_cancel`, `pdf_merge`) registered in the shared staging/save flow (`save_converted`/`save_all_converted`/`discard_staged` reused; `job_cancels` made `pub(crate)`); frontend `pdf-essentials` tool in new "Documents" category (registry + `FileQueue` multi-output save buttons + queue-store `PdfOutcome` row passthrough). Verified: cargo test 155/155, clippy `-D warnings` clean, `cargo fmt --check` clean, npm test 121/121, `npm run build` clean. PDF↔Images remains gated on the pdfium evaluation (Section 6.4) — not implemented; pdfium binary licence/size still unconfirmed. UI interaction walkthrough pending user pass. |
+| 7 | Advanced PDF Tools | **Planned** — not implemented. |
+| 8 | Office and Document Conversion | **Planned** — not implemented. |
+| 9 | Advanced Image Tools | **Planned** — not implemented. |
+| 10 | Audio Tools | **Planned** — not implemented. |
+| 11 | Video Tools | **Planned** — not implemented. |
+| 12 | Developer and Data Converters | **Planned** — not implemented. |
+| 13 | Archive Tools | **Planned** — not implemented. |
+| 14 | File and Folder Utilities | **Planned** — not implemented. |
+| 15 | Text and Productivity | **Planned** — not implemented. |
+| 16 | Font and E-book Tools | **Planned** — not implemented. |
+| 17 | OCR | **Planned** — not implemented. |
+| 18 | Advanced Processing Infrastructure | **Planned** — not implemented. |
+| 19 | Settings and Personalization | **Planned** — not implemented. |
+| 20 | Production Release | **Planned** — not implemented. Absorbs the release-preparation work previously slotted at the old M6 (licence audit, hardening, packaging, release workflow, documentation) — none of it started. |
 
 ---
 
@@ -34,6 +48,7 @@ Free, open-source, offline-first desktop application for Windows and Linux. Buil
 8. Preserve the established minimal, polished design direction (Section 4).
 9. Do not add telemetry, mandatory cloud services, or unnecessary network requests.
 10. Check dependency licences before adding new dependencies.
+11. Roadmap-only milestones (status **Planned**) are not implemented work — never mark anything complete based on the roadmap alone.
 
 ---
 
@@ -47,9 +62,9 @@ Free, open-source, offline-first desktop application for Windows and Linux. Buil
 6. [Dependency and licence considerations](#6-dependency-and-licence-considerations)
 7. [Competitive differentiation](#7-competitive-differentiation)
 8. [Milestone-by-milestone implementation plan](#8-milestone-by-milestone-implementation-plan)
-9. [Repository and release preparation](#9-repository-and-release-preparation)
-10. [Testing strategy](#10-testing-strategy)
-11. [Major risks and mitigations](#11-major-risks-and-mitigations)
+9. [Testing strategy](#9-testing-strategy)
+10. [Major risks and mitigations](#10-major-risks-and-mitigations)
+11. [Release preparation (Milestone 20)](#11-release-preparation-milestone-20)
 12. [Definition of done — Milestone 1](#12-definition-of-done--milestone-1)
 13. [Recommended first implementation task](#13-recommended-first-implementation-task)
 
@@ -103,14 +118,14 @@ Note: web search was unavailable when this plan was drafted, so version numbers 
 │      → Sidebar / Home grid / Command palette / Router            │
 │  Tool modules (lazy-loaded per tool: UI + option schema)         │
 │  Shared UI kit (ToolWorkspace template, FileDropzone, …)         │
-│  Processing queue store (zustand): batches, per-file state,      │
+│  Processing queue store (hand-rolled store.ts, `useSyncExternalStore`): batches, per-file state,      │
 │      progress events, output-folder policy                       │
 └────────────────────────── Tauri IPC ─────────────────────────────┘
 ┌────────────────────── Rust core (src-tauri) ─────────────────────┐
 │  commands/: image.rs · hash.rs · rename.rs · pdf.rs              │
 │      each command = thin IO shell over pure logic functions      │
 │  processing/: pure, unit-tested transforms                       │
-│  fs_paths.rs: scoped path validation, output-folder resolution   │
+│  paths.rs: scoped path validation, output-folder resolution        │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -120,6 +135,7 @@ Key rules:
 - **Every Rust command is a thin shell** over pure functions in `processing/` that take paths/bytes and return result types. Pure functions carry the unit tests.
 - **Long-running work emits progress events** (per file + per batch) so the UI queue can render real, honest progress.
 - **One batch queue model shared by all tools** — this is the UX differentiator (Section 7) and avoids each tool reinventing job state.
+- **External engines (LibreOffice, pdfium, Tesseract, FFmpeg) are opt-in feature packs, not core dependencies** — see Section 6.4. The core installer stays small and fully offline.
 
 ### 2.3 Tauri capabilities (permissions) — safe by default
 
@@ -160,25 +176,27 @@ OmniTools/
 │  │  ├─ App.tsx              # root component + co-located App.css
 │  │  ├─ Sidebar.tsx
 │  │  ├─ TopBar.tsx           # palette trigger, tool title, back
-│  │  ├─ CommandPalette.tsx
 │  │  ├─ ThemeProvider.tsx    # light/dark/system; persists
-│  │  └─ routes.tsx           # maps tool registry → Router, lazy imports
+│  │  └─ router.ts            # maps tool registry → Router, lazy imports (hash router)
 │  ├─ components/             # generic presentational components, no business logic
-│  │  ├─ layout/              # panels, resizable areas, page scaffolding
 │  │  ├─ ui/                  # primitives: Button, IconButton, Kbd, Select, Tooltip…
 │  │  │  └─ ToolWorkspace.tsx # THE reusable tool page template (dropzone/queue/options/actions)
 │  │  └─ feedback/            # Toast, ProgressBar, inline per-file errors, EmptyState
 │  ├─ features/               # vertical slices, each self-contained
 │  │  ├─ tool-registry/       # ToolDefinition types + registry.ts (drives nav, search, home, routes)
-│  │  ├─ search/              # command palette + fuzzy matcher
-│  │  ├─ queue/               # shared batch queue store (zustand): run, cancel, progress events
-│  │  └─ tools/               # one folder per tool (file-hash, image-convert, batch-rename, pdf-merge)
-│  │     └─ file-hash/
-│  │        ├─ manifest.ts    # ToolDefinition (id, name, category, icon, keywords, accepts, route)
-│  │        ├─ HashTool.tsx   # workspace UI composed from components/ui + feedback
-│  │        └─ index.ts       # re-export
+│  │  ├─ search/              # command palette (CommandPalette.tsx) + fuzzy matcher
+│  │  ├─ tools/               # one folder per tool (about, file-hash, image-convert, batch-rename)
+│  │  │  ├─ file-hash/
+│  │  │  │  ├─ manifest.ts    # ToolDefinition (id, name, category, icon, keywords, accepts, route)
+│  │  │  │  ├─ HashTool.tsx   # workspace UI composed from components/ui + feedback
+│  │  │  │  └─ index.ts       # re-export
+│  │  │  ├─ image-convert/
+│  │  │  ├─ batch-rename/
+│  │  │  └─ about/
+│  │  │     └─ pdf-*/         # PDF tool family (merge, split, extract, rotate, reorder, …) — planned, not yet created
 │  ├─ services/               # typed invoke() wrappers over Rust commands (fs, dialogs, events)
 │  ├─ shared/                 # hooks/, utils/, types/, constants/ — non-UI code only
+│  │  └─ queue/               # shared batch queue store (hand-rolled, zero deps): run, cancel, progress events (store.ts)
 │  ├─ assets/                 # bundled static images (vite-env.d.ts stays at src/ root)
 │  └─ styles/
 │     ├─ tokens.css           # design tokens (CSS variables)
@@ -196,13 +214,15 @@ OmniTools/
 │     │  ├─ hash.rs           # compute_sha256, verify
 │     │  ├─ image.rs          # convert, resize, compress (per-file)
 │     │  ├─ rename.rs         # plan_rename (dry run) + apply_rename (+ undo)
-│     │  └─ pdf.rs            # merge, split
+│     │  └─ pdf.rs            # PDF page/merge commands (pdf_info, pdf_batch_files, pdf_cancel, pdf_merge)
 │     ├─ processing/          # PURE functions ← every unit test lives here
-│     │  ├─ hashing.rs
-│     │  ├─ imaging.rs
+│     │  ├─ batching.rs       # queue batching helpers
+│     │  ├─ hashing.rs        # streaming SHA-256
+│     │  ├─ imaging.rs        # image decode/encode/resize
+│     │  ├─ mod.rs
 │     │  ├─ renaming.rs       # rename planner: collisions, pattern engine
-│     │  └─ pdfops.rs
-│     ├─ errors.rs            # serializable AppError model (IPC error codes)
+│     │  └─ pdfops.rs         # PDF page operations + merge via lopdf (M6)
+│     ├─ error.rs             # serializable AppError model (IPC error codes)
 │     └─ paths.rs             # path validation (traversal, symlink escape rejection)
 ├─ tests/
 │  └─ fixtures/README.md      # explains how fixtures are generated deterministically
@@ -334,6 +354,8 @@ Explicitly deferred (roadmap, Section 7): PDF compression, standalone compressio
 
 **Why not all eight:** candidates 1+2+7 share one pipeline, #8 is the worst risk/reward in the list, and shipping 8 tools means 8 untested surfaces at once. Shipping 4 well-tested tools that share infrastructure proves the architecture — the stated success criterion of the first release.
 
+**Roadmap update (2026-11-05):** PDF Merge/Split did not ship in M5 and are carried forward into **M6 PDF Essentials** (Section 8). Nothing in this section is marked complete beyond what was verified in M1–M5.
+
 ---
 
 ## 6. Dependency and licence considerations
@@ -347,22 +369,35 @@ Our code: **Apache-2.0**, subject to dependency compatibility (Apache-2.0 is com
 | `image` | MIT / Apache-2.0 | Decode/encode PNG/JPEG/GIF/BMP/TIFF; WebP **encode is lossless-only** in current versions |
 | `libwebp-sys` | libwebp is **BSD-3** | For lossy WebP; C lib compiled via `cc` on MSVC — works, small; adds a C toolchain step to builds |
 | `oxipng` | MIT | PNG optimization for the compression side |
-| `lopdf` | MIT, pure Rust | Merge/split. Known limitation: exotic PDFs (XFA, unusual optimizers) can fail — handled as per-file errors, never a crash |
+| `lopdf` | MIT, pure Rust | Merge/split/extract/rotate/reorder. Known limitation: exotic PDFs (XFA, unusual optimizers) can fail — handled as per-file errors, never a crash |
 | `sha2` / `digest` | MIT / Apache-2.0 | Streaming SHA-256 |
-| `walkdir`, `rayon`, `serde`, `thiserror` | MIT / Apache-2.0 | Batch parallelism (bounded workers), config serialization, error ergonomics |
+| `serde`, `serde_json` | MIT / Apache-2.0 | **In the tree** — wire contracts and config serialization |
+| `lopdf` (transitive) | MIT / Apache-2.0 | Brings `chrono`, `brotli-decompressor`, RustCrypto primitives — all MIT/Apache/BSD families, verified by licence scan 2026-11-06 |
+| `walkdir`, `rayon`, `thiserror` | MIT / Apache-2.0 | **Planned, not added** — batch parallelism is hand-rolled worker pools, error codes are a hand-written `error.rs`; only rip these in if a milestone genuinely needs them (PLAN §2.1 condition notes) |
 
 **Avoid:** Poppler/cpp bindings (GPL), MuPDF (AGPL), any GPL-family PDF library. `pdfium-render` + the `pdfium` binary (Apache-2.0) is the sanctioned heavyweight for Phase 2 (render/extract/compress) — Apache-2.0 binary, +4–5 MB, vendored per-platform.
 
 ### Frontend (all MIT/ISC/Apache-friendly)
 
-react, react-dom, zustand, lucide-react, react-router (or TanStack Router), vite, typescript, vitest.
+**Shipped:** react, react-dom, lucide-react, vite, typescript, vitest.
+**Table-stack alternatives deliberately not added:** zustand (queue store is hand-rolled, zero deps), react-router / TanStack Router (in-app hash router is hand-rolled — one flat destination level).
 
 - Keep UI component libraries to a minimum — the design system wants its own primitives (Section 4); use Radix primitives (MIT) if a11y-heavy pieces (popup/dialog) are needed.
 - **Webfont policy:** system stack avoids shipping fonts (licensing + size); if Inter is chosen later it is OFL — fine, +~300 KB.
 
+### External engines and optional feature packs (M6–M17)
+
+| Engine | Purpose (milestone) | Licence | Status |
+|---|---|---|---|
+| **LibreOffice headless** | Office↔PDF conversion (M8) | MPL-2.0 | Candidate — **outside the preferred permissive set** (MIT/Apache-2.0/BSD/ISC/Zlib/Unicode). Licence review required before bundling; prefer detecting a system-installed LibreOffice; ship as an opt-in feature pack, never in core. Bundling decision deferred. |
+| **PDFium** (`pdfium-render`) | Advanced PDF render/extract/compress (M6/M7) | Apache-2.0 | Sanctioned heavyweight; +4–5 MB binary, vendored per-platform. Evaluation gate before M6 render features (PDF→JPG/PNG, Images→PDF). |
+| **Tesseract** | OCR (M17) | Apache-2.0 + traineddata language-model downloads | Opt-in feature pack with explicit user consent; models downloaded on demand; never in core or MVP. |
+| **FFmpeg** | Audio/video processing (M10/M11) | LGPL/GPL builds | External executable (~100 MB); provenance and licence audit required; opt-in feature pack; download-on-demand vs bundled deferred. Core installer stays small. |
+| **Archive libs** (`zip`, `tar`, `flate2`, `sevenz-rust`) | Archive tools (M13) | MIT / Apache-2.0 (pure Rust preferred) | Pure-Rust crates first; 7-Zip external binary possible subject to audit. **RAR/unRAR: licence is not OSI-approved — do not integrate.** Additional formats subject to licence review. |
+
 ### Tooling and enforcement
 
-- `cargo-deny` (MIT) enforcing an allow/deny licence list in CI: allow MIT / Apache-2.0 / BSD-* / ISC / Unicode; deny GPL / AGPL / unknown.
+- `cargo-deny` (MIT) enforcing an allow/deny licence list in CI: allow MIT / Apache-2.0 / BSD-* / ISC / Unicode; deny GPL / AGPL / unknown. MPL-2.0 (LibreOffice) requires explicit review before any CI allow-list addition.
 - npm licence check via a lightweight script (e.g., `license-checker` or manual review of the short dependency tree). Output: generated `NOTICE` additions reviewed per release. Both wired to CI as gates.
 
 ### Security / offline
@@ -406,90 +441,25 @@ Rule of thumb: features requiring large dependencies, external executables, or m
 
 ### Milestone 1 — Environment & project validation (est. 0.5–1 session)
 
-**Goal:** prove the toolchain end-to-end before any product code.
-
-**Tasks:**
-
-1. Add `%USERPROFILE%\.cargo\bin` to PATH (user environment variables) so VS Code/OpenCode shells see `cargo`; verify with `cargo --version` in a fresh shell.
-2. Initialize the git repo; add `.gitignore` (node_modules, dist, target, src-tauri/gen, .DS_Store, *.local).
-3. Scaffold: `npm create tauri-app@latest omnitools -- --template react-ts --manager npm --yes`, then move contents into the workspace root (or scaffold in-root). Record the actual stable versions in `docs/decisions/0001-stack.md`.
-4. `npm install`, then `npm run tauri dev` — window opens; HMR verified.
-5. `npm run tauri build` — NSIS installer produced under `src-tauri/target/release/bundle/`.
-6. Add baseline CI (`.github/workflows/ci.yml`): matrix `windows-latest` + `ubuntu-24.04` running `npm ci && npm run build && cargo clippy -- -D warnings && cargo test` (the Linux job installs webkit2gtk system deps) — **first Linux signal early, as required by Section 2**.
-7. Set `productName`, version `0.1.0`, identifier `io.github.<user>.omnitools` in `tauri.conf.json`; add `LICENSE` (Apache-2.0) and a blank `NOTICE`.
-
-**Files:** `tauri.conf.json`, `Cargo.toml`, `package.json`, `tsconfig.json`, `vite.config.ts`, `.gitignore`, CI workflow, LICENSE/NOTICE, `docs/decisions/0001-stack.md`.
-
-**Verification:** fresh VS Code terminal runs all version checks; `tauri dev` hot-reloads a text change; `tauri build` installer installs and launches on this machine; CI green on both OSes.
-
-**Acceptance criteria:** all of the above checked; repo committed with clean `git status`; toolchain documented in `docs`.
-
-**Risks:** cargo PATH mismatch (this machine's actual gap — fix first); Node 24 vs older templates (re-run scaffold if needed); Linux CI failures from missing apt deps (expected, fix iteratively); first Tauri build is slow (cold, ~5–10 min — fine).
+**Status: Complete** (2026-11-02). See Progress Tracker row 1 for verified evidence. No changes.
 
 ### Milestone 2 — Application shell & design system (est. 1–2 sessions)
 
-**Goal:** the app *looks and feels finished* before a single tool exists.
-
-**Tasks & files:**
-
-1. `styles/tokens.css` + `base.css` — full token set (Section 4); both themes authored.
-2. `app/` — `App.tsx` layout grid, `Sidebar.tsx` (categories from an empty registry), `TopBar.tsx`, `ThemeProvider.tsx` (light/dark/system, persisted; Tauri store plugin optional later).
-3. `shared/ui/` primitives: `Button`, `IconButton`, `Kbd`, `Tooltip`, `Toast` (+ queue), `Select`, `TextInput`, `EmptyState`, `ProgressBar`. Small, hand-rolled, no UI framework — keeps the design system proprietary and dependency-free.
-4. `shared/workspaces/ToolWorkspace.tsx` template with dropzone/queue/options/action-bar regions; `shared/files/` — `FileDropzone`, `FileQueue`, `OutputLocation` — composed yet empty: rendering home with a well-designed "first tool coming" empty state.
-5. Accessibility pass: focus rings, `:focus-visible`, skip links, `aria-current` on nav, reduced motion.
-6. Optionally wire vitest with 2–3 trivial component/theme tests to prove the test harness.
-
-**Verification:** manual checklist (theme toggle, responsive breakpoints 1200/900/640, keyboard-only walkthrough, reduced motion); Linux CI still green.
-
-**Acceptance:** sidebar + home + settings-only app is coherent and shippable-looking; zero design tokens hardcoded outside `tokens.css` (grep check).
-
-**Risks:** WebKitGTK rendering differences (flex/grid quirks) on Linux — optional CI screenshots; scope creep into "design everything" — the template pattern exists to stop this.
+**Status: In progress.** See Progress Tracker row 2. Implemented and verified at code level; visual polish review pending user confirmation. No changes.
 
 ### Milestone 3 — Tool registry, routing, universal search (est. 1 session)
 
-**Goal:** the plugin skeleton, proven with real navigation mechanics.
-
-**Tasks & files:**
-
-1. `registry/types.ts` — `ToolDefinition { id, name, description, category, icon, keywords, routePath, accepts?, Component (lazy) }`.
-2. `registry/registry.ts` — collects manifests; derives: sidebar sections, search index, route table, home grid categories.
-3. `routes.tsx` — Router mapping registry → React Router lazy routes.
-4. `app/CommandPalette.tsx` — Ctrl+K / Ctrl+P fuzzy search (hand-rolled scored matcher, no heavy dependency), keyboard flows, recent-tools ring.
-5. `home/Home.tsx` — favorites (star → persisted), recents, category browsing; empty states done right.
-6. Register a real About page as the first registry entry, exercising Template + registry end-to-end.
-7. Settings screen: theme, default output-folder policy, "Privacy: what this app can do" page.
-8. `docs/ADDING_A_TOOL.md` written from real experience of M3.
-
-**Verification:** a new tool added in a scratch branch — touches only its folder + 2 import lines; palette finds everything; keyboard-only walkthrough; unit tests for fuzzy matcher + registry invariants (unique ids, valid categories).
-
-**Acceptance:** adding a tool requires zero edits to shell/route/nav code beyond registration; search covers every tool in ≤2 keystrokes.
-
-**Risks:** over-engineering the registry (metadata bloat) — cap it with the "actually used by nav/search/home grid" rule.
+**Status: Complete** (2026-11-02). See Progress Tracker row 3 for verified evidence. No changes.
 
 ### Milestone 4 — First fully functional utility: File Hasher (est. 1–2 sessions)
 
-**Why first:** trivial pure-Rust core (`sha2`) → the entire pipeline (drop → queue → Rust command → progress events → results → output affordances → error states) gets exercised with near-zero algorithmic risk.
-
-**Tasks & files:**
-
-1. `src-tauri/src/processing/hashing.rs` — streaming SHA-256, pure, unit tests with official NIST vectors; `commands/hash.rs` — `hash_files(paths) -> Vec<FileOutcome>`, `compare_files(a, b)`, progress emitted per file (bounded workers via `std::thread`, capped at `MAX_CONCURRENCY=4`; Rayon was considered but std::thread was used to avoid an extra dependency).
-2. `src/features/tools/file-hash/manifest.ts` + `HashTool.tsx` — compose ToolWorkspace: dropzone (any file), queue with per-file hash bytes → hex, compare panel (file vs pasted/file), copy-to-clipboard per row, "verify" state (match/mismatch visuals).
-3. `src/shared/queue/store.ts` finalized here — enqueue, run, cancel, aggregate progress, per-file states (`idle | running | done | error`), events subscription; `src/shared/fs/` typed invoke wrappers mapping the Rust `AppError` enum to codes the UI renders.
-4. `src-tauri/src/error.rs` — the canonical serializable error model (used by every later command). Named `error.rs` (singular) rather than `errors.rs` as originally drafted.
-5. `src-tauri/src/paths.rs` — path validation (traversal, symlink escape rejection) per AGENTS.md rule 7. Does not restrict user-selected files to an application root.
-6. Output affordances: "copy all hashes to file" writes `checksums.txt` via the save dialog.
-
-**Testing:** Rust unit tests (NIST vectors, large-file streaming chunking, 0-byte file), command-level integration via direct function calls; TS vitest for the queue store with a mocked-invoke adapter (proves the UI state machine without launching Tauri).
-
-**Verification:** 1000-file batch cancels cleanly and completes; hash of a known test file matches `certutil -hashfile <f> SHA256` on Windows and `sha256sum` on Linux CI; power loss mid-run leaves no partial artifacts.
-
-**Acceptance:** tool fully usable end-to-end in both themes, keyboard-navigable, batch-tested at 1/100/1000 files, CI green on Windows + Linux, zero `unwrap()`s in command paths.
-
-**Risks:** none technical; the discipline risk is polishing UI forever instead of moving to M5 — the acceptance criteria above are the fence.
+**Status: Complete** (2026-11-02), committed at `7334ecb`. See Progress Tracker row 4. No changes.
 
 ### Milestone 5 — Additional MVP tools (est. 3–5 sessions)
 
-Order: **Image Converter → Batch Rename → PDF Merge → (optionally) PDF Split.**
+**Status: In progress.** Image Converter and Batch Rename implemented and verified (see Progress Tracker row 5). PDF Merge/Split not started — carried into M6.
+
+Order: Image Converter → Batch Rename → PDF Merge → (optionally) PDF Split.
 
 **1) Image Converter (convert + resize + quality/compress option)**
 
@@ -506,7 +476,7 @@ Order: **Image Converter → Batch Rename → PDF Merge → (optionally) PDF Spl
 - UI: file list, operation builder (stacked, reorderable), **live preview table** (old → new, conflicts red with reasons and "skip" toggles), Apply + Undo.
 - Tests: the crown jewel — enumerate planner edge cases: collisions, duplicate targets, empty results, unicode names, Windows-reserved names, case swaps, sorted-order stability; undo restores exactly.
 
-**3) PDF Merge (and Split if confident)**
+**3) PDF Merge (and Split if confident)** — not started; carried into M6. `commands/pdf.rs` and `processing/pdfops.rs` placeholders exist in the Section 3 folder structure.
 
 - `processing/pdfops.rs` via `lopdf`: `merge(files) -> merged path`; per-file failure modes mapped to honest errors (encrypted, corrupt, unsupported) without aborting the batch (skip + report).
 - `commands/pdf.rs`; UI with drag-to-reorder file list; quality of life: show per-file page counts (needs `lopdf` page read; fallback "unknown" without failing the row).
@@ -516,31 +486,421 @@ Order: **Image Converter → Batch Rename → PDF Merge → (optionally) PDF Spl
 
 **Verification (each tool):** fixture-based Rust tests; per-tool CI run on both OSes; manual test on Windows 11; the "adding-a-tool cost" audit — confirm each new tool touched only its own folder + `registry.ts` + command registration.
 
-**Acceptance:** four tools usable in batch, honest state machines everywhere, per-file errors with reasons, undo works, CI matrix green, `docs/ADDING_A_TOOL.md` updated with lessons learned.
+**Acceptance:** Image Converter and Batch Rename delivered end-to-end in both themes, honest state machines everywhere, per-file errors with reasons, undo works, CI matrix green, `docs/ADDING_A_TOOL.md` updated with lessons learned. PDF Merge/Split deferred to M6 — not part of M5 acceptance.
 
 **Risks:** lopdf edge failures on real-world PDFs (mitigate: explicit per-file errors + curated test corpus; an optional `pdfium-render` fallback planned for Phase 2); WebP lossy C-build friction (feature-gate it); scope creep via "one more small option" (fence: options not in the spec wait for post-MVP, tracked in issues); Tauri `fs` capability misconfiguration (test on Linux CI as we go).
 
-### Milestone 6 — Testing, packaging & release preparation (est. 2–3 sessions)
+---
 
-**Tasks:**
+### Milestone 6 — PDF Essentials
 
-1. **Licence audit** — `cargo-deny` (deny GPL/AGPL/Unknown; allow MIT/Apache-2.0/BSD/Zlib/ISC/Unicode), npm licence script, regenerate `NOTICE`; both wired to CI as gates.
-2. **Hardening pass** — capability file audit (minimum permissions); `paths.rs` adversarial tests (symlinks, `..` traversal, UNC paths, long paths on Windows, permission-denied dirs); fuzz-lite: malformed inputs for `pdfops`/`renaming` from a corpus (tiny committed fixtures, generated where licences require).
-3. **Performance sanity** — a 200-image batch completes in reasonable time; the UI thread is never blocked (all work in Rust); memory profile on a 2000-file hash batch.
-4. **Packaging** — `tauri.conf.json` bundle config: Windows NSIS + MSI (+ portable zip of the single .exe), Linux AppImage/deb/rpm; updater **disabled**, documented as future work; version `0.1.0`, tag `v0.1.0`.
-5. **Release workflow** — `.github/workflows/release.yml`: tag-triggered, matrix builds, artifact staging + GitHub Release with SHA-256 checksums of the artifacts; first release prerelease-tagged.
-6. **Documentation** — README (privacy statement first, offline guarantee, install matrix, screenshots), CONTRIBUTING, `PRIVACY.md`, issue templates (bug / tool request), PR template.
-7. **Polish sweep** — design-system audit against Section 4.5; accessibility pass; final keyboard-only walkthrough.
+**Goal:** Ship native PDF page operations (merge, split, extract, rotate, reorder) with `lopdf`; evaluate render-based conversions (PDF→JPG/PNG, Images→PDF) against the pdfium feasibility gate.
 
-**Verification:** fresh Windows VM (or second machine) installs via NSIS cleanly (no WebView2 → auto-bootstrap works); Linux install via AppImage on Ubuntu 24.04; everything installable offline; installer runs with no network calls (verify via a firewall monitor or absence of connections during use).
+**Status:** In progress — page operations implemented and verified at code level (2026-11-06), user-approved build session. PDF↔Images stays gated on the pdfium evaluation (Section 6.4), which has not been run: the pdfium native binary's licence/size cannot be confirmed from Cargo metadata alone, so no render-based work has started. Encrypted (password-protected) PDFs are rejected with an honest per-file `invalid_input` error — lopdf loads empty-password docs but saves would corrupt, so explicit refusal is the safe honest policy.
 
-**Acceptance criteria (release gate):** CI green with the licence gate; app launches and all 4 tools work on Windows + Linux; zero network egress confirmed; documentation complete; `v0.1.0` prerelease published with artifacts + checksums.
+**Delivered (2026-11-06):** `processing/pdfops.rs` — `PdfOp` wire model (`{"op":"split|extract|rotate|reorder",…}`), `pdf_batch` (bounded worker pool, cancel checkpoints, per-file outcomes), `merge_pdfs` (ordered append with object-id remapping, `skipInvalidSoftly` toggle reporting `skipped` honestly), range/order parsing validated per file against real page counts; fixture PDFs generated in tests through lopdf itself (no committed binaries). `commands/pdf.rs` — `pdf_info` / `pdf_batch_files` / `pdf_cancel` / `pdf_merge`, thin shells registered on the existing shared staging + save flow. Frontend — `pdf-essentials` tool (new "Documents" registry category), one workspace with an operation selector; merge keeps its own ordered list; split/extract/rotate/reorder run through the shared queue store with per-output save buttons; queue store extended with the `PdfOutcome` row contract.
 
-**Risks:** Linux packaging intricacies (AppImage tooling, desktop file, icon sizes) — budget iteration time; installer signing deferred (document why + a SmartScreen note for users); WebView2 bootstrap edge cases on old Windows 10 (document supported versions).
+**Verified:** `cargo test` 155/155 (26 pdfops tests incl. wire-shape, cancel, collision and corrupt/encrypted-input honesty), `cargo clippy --all-targets -- -D warnings` clean, `cargo fmt --check` clean, `npm test` 121/121 (19 pdf-essentials tests), `npm run build` clean. Zero `unwrap()` in command paths. **Pending user pass: interactive UI walkthrough; CI matrix not re-run this session; nothing committed.**
+
+**Tools (PDF tool family — one registry category "Documents"; grouped by capability, not one tool per format pair):**
+
+1. **PDF Merge** — combine multiple PDFs; drag-to-reorder input files; per-file page counts (`lopdf` page read, fallback "unknown" without failing the row).
+2. **PDF Split** — page ranges (`1-3,5,8-`), per-page or per-range output files; exact boundary verification.
+3. **PDF Extract** — extract selected pages into a new PDF; text extraction for native-text PDFs; image extraction where `lopdf` supports it.
+4. **PDF Rotate** — rotate pages by 90°/180°/270°; 360° round-trip must be identity.
+5. **PDF Reorder** — drag/drop page reordering within a single document.
+6. **PDF ↔ Images** — PDF to JPG/PNG and Images to PDF. **Rendering required:** `lopdf` cannot render pages, so this is gated on the pdfium evaluation (Section 6.4). If pdfium is not cleared, this tool ships in M7 or is dropped with an honest note — never faked.
+
+**Technical notes:**
+
+- `processing/pdfops.rs` via `lopdf` (MIT, pure Rust): `merge(files)`, `split(file, ranges)`, `extract(file, pages)`, `rotate(file, pages, degrees)`, `reorder(file, order)`.
+- Encrypted, corrupt, or exotic PDFs → per-file honest errors; the batch never aborts and never crashes.
+- All commands are thin shells over pure functions; unit tests in `processing/pdfops.rs`.
+- Grouped UI: one PDF workspace with an operation selector (merge/split/extract/rotate/reorder/convert) rather than six separate registry entries.
+
+**Files:** `src-tauri/src/commands/pdf.rs`, `src-tauri/src/processing/pdfops.rs`, `src/features/tools/pdf-*/manifest.ts` + UI.
+
+**Verification:** fixture PDFs generated in tests via `lopdf` or committed minimal binaries; merge produces correct page count and opens in a viewer; split boundaries exact; rotate 360 = identity; corrupt/encrypted inputs yield per-file errors with reasons and a completed batch for the rest.
+
+**Acceptance:** merge/split/extract/rotate/reorder usable end-to-end in both themes; CI matrix green on Windows + Linux; zero `unwrap()` in command paths; pdfium evaluation documented (go/no-go) before any render-based work.
+
+**Risks:** `lopdf` fails on exotic real-world PDFs (mitigation: per-file errors, curated corpus); render features blocked if pdfium licence/size review fails (mitigation: honest deferral, no fake previews).
 
 ---
 
-## 9. Repository and release preparation
+### Milestone 7 — Advanced PDF Tools (planned)
+
+**Goal:** Advanced PDF manipulation and text extraction, gated on pdfium where rendering is needed.
+
+**Tools:**
+
+1. **PDF Compress** — stream recompression and/or image downsampling. Candidate implementation via pdfium; pure-`lopdf` stream surgery as fallback with honest limits.
+2. **Metadata Inspector** — read (and optionally edit via `lopdf`) PDF metadata: title, author, subject, creator, producer, creation/modification dates.
+3. **Password Protect** — encrypt a PDF with a user-supplied password (`lopdf` encryption support is limited — evaluate before promising).
+4. **Authorized Unlock** — remove password protection **only with a known owner/user password**. No cracking, no DRM circumvention; UI states "only documents you are authorized to unlock".
+5. **Watermark** — text/image stamp on pages. Rendering-dependent → pdfium candidate; content-stream injection as fallback.
+6. **Page Numbers** — stamp page numbers; same rendering considerations as Watermark.
+7. **Repair experiments** — best-effort tolerance mode for damaged PDFs. **Labeled experimental:** writes to a copy, never in-place without user consent, no data-loss promises.
+8. **PDF to Text** — extract the native text layer. **Native text PDFs only.** Scanned/image-only PDFs are routed to the M17 OCR path and never OCR'd silently.
+9. **PDF to HTML** — native text flow into HTML. Same native-vs-scanned distinction as PDF to Text.
+
+**Technical notes:** pdfium (Apache-2.0, +4–5 MB vendored binary) is the sanctioned engine for render-dependent features (compress quality, watermark, page numbers). Distinguish native-text PDFs from scanned PDFs in the UI; scanned documents require OCR consent (M17).
+
+**Files:** `commands/pdf.rs` additions, `processing/pdfops.rs`, potential `commands/pdfium.rs` shell, `src/features/tools/pdf-*/`.
+
+**Verification:** metadata round-trip assertions; encrypt/decrypt with known password; watermark/page-number placement on fixture pages; corrupt-input repair attempts never destroy the source (copy-first).
+
+**Acceptance:** every tool reports honest per-file errors; experimental repair marked as such in UI; pdfium binary size documented in NOTICE.
+
+**Risks:** PDF→DOCX-class reconstruction limits do not apply here (no DOCX in this milestone); pdfium vendoring adds ~4–5 MB per platform — size budget review required.
+
+---
+
+### Milestone 8 — Office and Document Conversion (planned)
+
+**Goal:** Convert office documents to and from PDF, grouped by conversion direction — **one tool per direction, never one tool per format pair.**
+
+**Tools:**
+
+1. **Office → PDF** — Word (.docx/.doc), Excel (.xlsx/.xls), PowerPoint (.pptx/.ppt), ODT/ODS/ODP, RTF, TXT, HTML → PDF.
+2. **PDF → Office** — PDF → Word (advanced); PDF → XLSX/PPTX (advanced, later).
+
+**Technical notes:**
+
+- Engine candidate: **LibreOffice headless** (MPL-2.0). Licence review required (outside the preferred permissive set) — prefer detecting a system install; opt-in feature pack; bundling deferred. Offline once installed.
+- **Do not promise perfect PDF→DOCX reconstruction.** Text extraction is faithful; layout reconstruction (tables, columns, forms, floating objects) is best-effort and may degrade. UI states this plainly.
+- **Native vs scanned:** text-based PDFs convert natively; scanned/image-only PDFs require OCR (M17, opt-in) before meaningful text conversion.
+- Thin `std::process` shell invoking LibreOffice with scoped paths via `paths.rs`; validate output exists and is a well-formed PDF (page count > 0) before reporting success.
+
+**Files:** `src-tauri/src/commands/docs.rs` (planned for M8, not yet created), `processing/docconv.rs` (planned for M8, not yet created), `src/features/tools/docs-*/` (planned).
+
+**Verification:** convert sample .docx/.xlsx/.pptx/.odt on Windows + Linux; assert output PDF opens with page count > 0; best-effort round-trip docx→pdf→docx compared for text presence (not byte-identical — never promise fidelity); unsupported input yields per-file error.
+
+**Acceptance:** Office → PDF usable end-to-end on both OSes (where LibreOffice is available); unsupported/missing engine → honest error, no crash; licence review recorded in NOTICE.
+
+**Risks:** LibreOffice version drift changes output quality (mitigation: sample corpus, best-effort messaging); MPL-2.0 blocks bundling (mitigation: detect system install, feature pack); headless server profile on Linux needs `libreoffice --headless` + runtime deps in CI.
+
+---
+
+### Milestone 9 — Advanced Image Tools (planned)
+
+**Goal:** Expand image format support and image-specific operations beyond the M5 converter.
+
+**Tools (grouped):**
+
+1. **Image Converter+** — add HEIC, SVG, AVIF, ICO, TIFF, GIF, WebP (read/write where codecs allow). SVG is vector→raster at a chosen resolution.
+2. **Image Compress** — quality sliders + lossless optimize (PNG via `oxipng`).
+3. **Crop** — free/aspect-ratio crop with preview.
+4. **Watermark** — text/image overlay.
+5. **Metadata Inspector** — EXIF/XMP read; strip-or-keep toggle (privacy story from M5).
+6. **Favicon Generator** — multi-size ICO from a source PNG (16/32/48/…).
+7. **Base64 Conversion** — encode/decode image ↔ Base64 data URI.
+
+**Technical notes:** Base `image` crate covers PNG/JPEG/GIF/BMP/TIFF decode; WebP encode is lossless-only currently (lossy needs `libwebp-sys` C build, BSD-3); AVIF via `ravif` (C lib — licence check); HEIC via `libheif` (C — licence check). Audit each codec crate/sys dep before adding; prefer pure-Rust where adequate. Metadata strip default-on, keep opt-in (carry M5 privacy rule).
+
+**Files:** `processing/imaging.rs` extensions, `commands/image.rs`, `src/features/tools/image-*/`.
+
+**Verification:** per-format decode/encode round-trips on generated fixtures; EXIF strip verification; crop dimension correctness; favicon ICO multi-size validity.
+
+**Acceptance:** all listed formats handled honestly (unsupported codec → clear per-file error, never silent corruption); CI green both OSes; new crates pass `cargo-deny`.
+
+**Risks:** C-toolchain friction for `libwebp-sys`/`ravif`/`libheif` on MSVC (mitigation: feature-gate, fall back to formats the pure-Rust `image` crate supports); SVG rasterization resolution choice exposed to user.
+
+---
+
+### Milestone 10 — Audio Tools (planned)
+
+**Goal:** Audio format conversion, compression, trimming, metadata, and audio extraction.
+
+**Engine candidate: FFmpeg** — external executable (~100 MB), LGPL build recommended, provenance/licence audit required. **Opt-in feature pack, never in the core installer.** Download-on-demand vs bundled decision deferred (see Section 6.4).
+
+**Tools:**
+
+1. **Audio Converter** — format conversion (MP3, WAV, OGG, FLAC, AAC… subject to FFmpeg build).
+2. **Audio Compress** — bitrate/sample-rate reduction.
+3. **Trim** — cut start/end; codec-dependent frame accuracy, stated honestly.
+4. **Metadata** — read/write ID3/Vorbis comments.
+5. **Audio Extraction** — extract audio track from video files (shared foundation with M11).
+
+**Files:** new `commands/audio.rs` shell over `std::process` ffmpeg invocations with scoped paths; `src/features/tools/audio-*/`.
+
+**Verification:** ffmpeg/ffprobe version check; deterministic output for fixed inputs; trim boundaries within codec limits; metadata round-trip.
+
+**Acceptance:** conversion usable end-to-end when FFmpeg is present; missing FFmpeg → honest "feature pack not installed" error, core app unaffected.
+
+**Risks:** LGPL/GPL obligations if bundling FFmpeg (mitigation: detect system install or download-on-demand with licence notice); large binary inflates download — kept out of core.
+
+---
+
+### Milestone 11 — Video Tools (planned)
+
+**Goal:** Video format conversion, compression, trimming, GIF, frame/audio extraction, metadata.
+
+**Engine candidate: FFmpeg** (same gating as M10 — opt-in feature pack, ~100 MB, core stays small).
+
+**Tools:**
+
+1. **Video Converter** — format conversion.
+2. **Video Compress** — bitrate/resolution reduction.
+3. **Trim** — cut segments.
+4. **Video to GIF** — frame range → animated GIF.
+5. **Frame Extraction** — extract frames at timestamps/intervals.
+6. **Audio Extraction** — split audio track (shared with M10).
+7. **Metadata** — codec, resolution, duration, streams.
+
+**Files:** `commands/video.rs`, `src/features/tools/video-*/`.
+
+**Verification:** output plays (duration > 0, correct stream count); GIF animation produced from frame range; frame extraction timestamps accurate within keyframe limits.
+
+**Acceptance:** honest per-file errors for unsupported codecs; feature-pack gating works; no video codecs bundled in core.
+
+**Risks:** same FFmpeg licensing/size risks as M10; H.264/AVC patent considerations if distributing binaries — prefer system FFmpeg or clear licence notice.
+
+---
+
+### Milestone 12 — Developer and Data Converters (planned)
+
+**Goal:** Pure-Rust/TypeScript data and text conversions — no heavy native dependencies.
+
+**Tools (grouped):**
+
+1. **Data Converter** — JSON/YAML/XML/CSV/TOML conversions, with validation and clear per-row error reporting.
+2. **Text Converter** — Markdown↔HTML, Base64 encode/decode, URL encode/decode.
+3. **Utilities** — UUID generation, JWT decode/inspection (no secret logging), regex tester, color conversion (hex/rgb/hsl), timestamp conversion (Unix ↔ ISO-8601).
+
+**Technical notes:** JWT decode is inspection only — never log or display secrets beyond the user's own input. Formatters/validators return structured errors the UI renders inline.
+
+**Files:** `processing/` pure modules (Rust serde-based where speed matters, TS where not), `src/features/tools/dev-*/`.
+
+**Verification:** schema-invalid inputs rejected with reasons; round-trip conversions preserve data; Base64 URL-safe variants handled.
+
+**Acceptance:** all conversions run off CPU locally, no network, zero `unwrap()` in UI-invoked paths.
+
+---
+
+### Milestone 13 — Archive Tools (planned)
+
+**Goal:** Archive creation, extraction, and inspection.
+
+**Tools (grouped):**
+
+1. **Archive Manager** — ZIP creation/extraction; TAR/TAR.GZ extraction; 7Z extraction; archive inspection (list contents, sizes, dates).
+2. Additional formats only after licence review.
+
+**Technical notes:** ZIP via `zip` crate (MIT/Apache-2.0, pure Rust); TAR/TAR.GZ via `tar` + `flate2`/bzip2 crates (MIT/Apache-2.0). **7Z:** `sevenz-rust` or external 7-Zip binary — licence review first. **RAR:** unRAR's licence is **not OSI-approved** — do not integrate unRAR; RAR remains unsupported, communicated honestly in the UI. Extraction validates paths via `paths.rs` (no symlink escapes, no traversal out of the output folder).
+
+**Files:** `commands/archive.rs`, `processing/archive.rs`, `src/features/tools/archive-*/`.
+
+**Verification:** zip/tar round-trip with content hash verification; zip-slip-style traversal payloads rejected; 7Z listing (if engine cleared); RAR explicitly unsupported with a clear message.
+
+**Acceptance:** extraction never writes outside the chosen folder; unsupported formats → clear error, never silent failure; `cargo-deny` green.
+
+---
+
+### Milestone 14 — File and Folder Utilities (planned)
+
+**Goal:** Local file/folder analysis and bulk operations, all pure Rust/std.
+
+**Tools:**
+
+1. **Duplicate Finder** — hash-based grouping; compare-before-delete; user confirms each deletion.
+2. **Folder Size Analyzer** — recursive size aggregation with tree view.
+3. **File Size Analyzer** — largest-files listing.
+4. **File Splitter and Joiner** — split into parts, rejoin with hash verification.
+5. **Directory Tree Generator** — printable/copyable tree listing.
+6. **File Metadata Inspector** — size, timestamps, permissions, owner where available.
+7. **Bulk File Organizer** — rules-based moves (by extension/date/size) with preview and undo.
+
+**Technical notes:** All operations local, scoped paths via `paths.rs`; destructive ops (delete, move, overwrite) require preview + explicit apply; undo journal where feasible (carry the M5 rename undo pattern).
+
+**Files:** `commands/files.rs`, `processing/files.rs`, `src/features/tools/files-*/`.
+
+**Verification:** duplicate detection on known fixture sets; splitter rejoin byte-identical; traversal/symlink escape rejection; undo restores exactly.
+
+**Acceptance:** no data-loss path without preview; CI green both OSes (Windows long-path/UNC care included in path-validation tests).
+
+---
+
+### Milestone 15 — Text and Productivity (planned)
+
+**Goal:** Local text utilities with no network dependencies.
+
+**Tools:**
+
+1. **Word/Character/Line Counter** — with selection awareness.
+2. **Text Diff** — side-by-side or inline diff of two texts/files.
+3. **Text Sorter** — sort lines, natural sort option, dedupe.
+4. **Duplicate Line Remover** — with case-sensitivity toggle.
+5. **Whitespace Cleaner** — trailing spaces, tabs, blank-line normalization, with preview.
+6. **QR and Barcode Generator** — encode text/URL to QR (crates: licence check, e.g. `qr-code`).
+7. **Markdown Editor** — local edit/preview, save via save dialog.
+
+**Files:** `processing/text.rs`, `src/features/tools/text-*/`.
+
+**Verification:** diff correctness on known pairs; counter matches `wc` on fixtures; QR output decodable (generate a fixture QR and read it back, or structural checks).
+
+**Acceptance:** all tools work on files of several MB without blocking the UI (streaming/chunked where needed).
+
+---
+
+### Milestone 16 — Font and E-book Tools (planned)
+
+**Goal:** Font and EPUB inspection/conversion.
+
+**Tools:**
+
+1. **Font Tools** — font conversion (TTF/OTF/WOFF where crates allow) and inspection (family name, style, glyph count, licensing metadata where embedded).
+2. **EPUB Tools** — EPUB conversion and metadata (EPUB is ZIP-based HTML/CSS; largely parseable in pure Rust).
+
+**Technical notes:** Crate selection (`ttf-parser`, `epub`-family) subject to licence review (MIT/Apache preferred). Font embedding licences are not validated by the app — UI shows only embedded metadata, never legal advice.
+
+**Files:** `commands/fonts.rs`, `commands/ebook.rs`, `src/features/tools/font-*`, `src/features/tools/epub-*`.
+
+**Verification:** metadata read from fixture fonts/EPUBs; conversion output opens in reference readers where feasible.
+
+---
+
+### Milestone 17 — OCR (planned)
+
+**Goal:** OCR for scanned documents — **strictly opt-in, never in the core installer or MVP.**
+
+**Engine candidate: Tesseract** (Apache-2.0) + traineddata language-model downloads. Models download on demand with explicit user consent; never pre-bundled.
+
+**Tools:**
+
+1. **Scanned PDF OCR** — OCR on image-only PDFs.
+2. **Image to Text** — OCR on image files.
+3. **Searchable PDF generation** — PDF with hidden text layer over the scanned images (requires PDF writing; pdfium candidate or `lopdf` output with text layer).
+4. **Batch OCR** — queue-based OCR over many files with per-file progress and errors.
+5. **Optional language packs** — user chooses which traineddata languages to download.
+
+**Native vs scanned (critical distinction):**
+
+- **Native-text PDFs** (text layer present) are handled in M7 (PDF to Text) without OCR.
+- **Scanned/image-only PDFs** require OCR. The app detects the absence of a text layer and offers OCR **only with explicit consent**; it never OCRs silently.
+
+**Files:** new command module (shell over tesseract binary or FFI — licence-reviewed), `src/features/tools/ocr-*/`.
+
+**Verification:** OCR accuracy on fixture scanned documents; language-pack download flow; consent gate blocks OCR until accepted; searchable PDF output contains a text layer.
+
+**Acceptance:** OCR unavailable until user opts in; core app fully functional without any OCR binaries or model downloads; `cargo-deny` green on all OCR crates.
+
+**Risks:** model downloads are network activity — documented in PRIVACY.md, off by default, user-initiated only; OCR accuracy varies by language/scan quality — set expectations honestly.
+
+---
+
+### Milestone 18 — Advanced Processing Infrastructure (planned)
+
+**Goal:** Harden the shared queue for long, large batches.
+
+**Work:**
+
+1. **Queue improvements** — priority ordering, per-tool concurrency limits, pause/resume.
+2. **Cancellation** — mid-file stop with temp-file cleanup; cancel in flight never leaves partial outputs masquerading as complete.
+3. **Memory management** — streaming transforms, bounded batch workers, no whole-file loading where avoidable.
+4. **Temporary-file recovery** — detect and clean orphaned temp files on next launch; optional user prompt.
+5. **Processing history** — local-only log of completed batches (what, when, input/output folders); no telemetry, never leaves the machine.
+6. **Presets** — save/load option sets per tool.
+
+**Files:** `src/shared/queue/store.ts` extensions, `processing/` batch modules, Rust history/preset persistence.
+
+**Verification:** 1000+ file batch cancels cleanly; temp files cleaned after cancel; history survives restart; presets round-trip.
+
+---
+
+### Milestone 19 — Settings and Personalization (planned)
+
+**Goal:** User-controlled defaults and appearance, all local.
+
+**Work:**
+
+1. **Output defaults** — default output-folder policy ("next to source" vs chosen folder).
+2. **Conversion presets** — named per-tool option sets (from M18).
+3. **Keyboard shortcuts** — customizable palette and tool shortcuts.
+4. **Favorites and recents** — persisted locally (carry the M3 deferred work honestly).
+5. **Theme customization** — accent colour, system-follow, dark/light.
+6. **Privacy dashboard** — capabilities list, network-behaviour statement, optional update-check toggle (off by default).
+
+**Files:** `src/features/settings/*`, Tauri store or local JSON for persistence.
+
+**Verification:** preset save/load round-trip; shortcut conflict detection; privacy panel lists every capability accurately.
+
+---
+
+### Milestone 20 — Production Release (planned)
+
+**Goal:** Ship the first release. Absorbs the release-preparation work previously slotted at the old M6 (licence audit, hardening, packaging, release workflow, documentation, polish) — none started.
+
+**Work:**
+
+1. **Windows installers and portable build** — NSIS + MSI + portable .exe zip.
+2. **Linux packaging** — AppImage + deb + rpm, built on `ubuntu-24.04` CI (cannot cross-compile from Windows — Section 2.1).
+3. **Licence and security audits** — `cargo-deny` + npm licence script gates, `NOTICE` finalized, capability audit, `paths.rs` adversarial tests (symlinks, `..`, UNC, long paths, permission-denied dirs).
+4. **Performance and accessibility audits** — 200-file batch timing, memory on large batches, keyboard-only walkthrough, reduced motion, contrast check.
+5. **Documentation** — README (privacy/offline statement first), CONTRIBUTING, `PRIVACY.md`, issue/PR templates, `ADDING_A_TOOL.md` updated with post-M5 lessons.
+6. **GitHub release automation** — tag-triggered matrix builds, artifact staging, GitHub Release with SHA-256 checksums; first release prerelease-tagged.
+7. **Checksums and release verification** — checksums published with artifacts; verification instructions in docs.
+
+**Verification:** fresh Windows VM installs via NSIS cleanly (WebView2 auto-bootstrap); Linux AppImage on Ubuntu 24.04; fully offline use with zero network egress; all M1–M5 tools still pass their tests.
+
+**Acceptance criteria (release gate):** CI green including the licence gate; all implemented tools work on Windows + Linux; zero network egress confirmed; documentation complete; `v0.1.0` prerelease published with artifacts + checksums.
+
+**Risks:** Linux packaging intricacies (AppImage tooling, desktop file, icon sizes) — budget iteration time; installer signing deferred (document why + SmartScreen note for users); WebView2 bootstrap on old Windows 10 (document supported versions).
+
+---
+
+## 9. Testing strategy
+
+| Layer | Tool | What it covers | Owner of truth |
+|---|---|---|---|
+| Pure Rust | built-in `cargo test` | hashing vectors, rename planner matrix, image round-trips, PDF ops, path validation, archive round-trips | `src-tauri/src/processing/*` |
+| Command-level | `cargo test` (invoke fns directly, no IPC) | error mapping, batch semantics, cancellation, copy-first safety | `src-tauri/src/commands/*` |
+| TS logic | vitest | registry invariants, fuzzy matcher, queue store with a mocked-invoke adapter | `src/registry`, `src/shared/queue` |
+| UI | manual checklists + optional Playwright (M6+) | keyboard flows, themes, a11y, states, consent gates (OCR/feature packs) | `app/`, `shared/ui` |
+| System | CI matrix (windows / ubuntu) | toolchain, licence gate, packaging artifacts | `.github/workflows` |
+| Fixtures | generated-in-tests + tiny committed binaries | avoid repo bloat / licence issues | `tests/fixtures` |
+
+**PDF-specific additions:**
+- Corpus of fixture PDFs: encrypted, corrupt/malformed, scanned/image-only, native-text, XFA-ish where `lopdf` handles it honestly.
+- Per-file error assertions: one bad file in a batch must not fail the other files.
+- Native vs scanned routing test: text-layer detection before `PDF to Text`; OCR path only under explicit opt-in consent (M17).
+
+**Engine-gated additions (M8–M11):** LibreOffice/FFmpeg version checks, deterministic output for fixed inputs, trim-boundary accuracy within codec limits; missing engine → honest error, no crash.
+
+**Archive additions:** zip/tar round-trip with hash verification; zip-slip traversal payloads rejected; RAR explicitly unsupported with a clear message.
+
+**Licence gate:** `cargo-deny` + npm licence script run in CI on every PR; `NOTICE` regenerated and reviewed per release.
+
+**Never-test-only-one-OS rule:** any file- or webview-touching feature must be exercised on both OSes in CI or in a manual Linux pass before a milestone closes.
+
+---
+
+## 10. Major risks and mitigations
+
+| Risk | Severity | Mitigation |
+|---|---|---|
+| `cargo` not on PATH in VS Code terminal (confirmed on this machine) | M1 blocker | set user PATH in M1 step 1; document in README dev setup |
+| lopdf fails on malformed real-world PDFs | Medium | per-file honest errors, curated corpus, optional `pdfium` path later |
+| `libwebp-sys` MSVC C-build friction | Medium | gate WebP-lossy behind a cargo feature; fallback = WebP-lossless-only |
+| Linux packaging churn discovered late | Medium | Linux CI mandatory from M1–M2; distribution trial runs by M20, not after |
+| Scope creep and feature envy from competitors | High | registry architecture + `ADDING_A_TOOL` contract makes additions cheap but serialized; MVP fence enforced in acceptance criteria |
+| AGPL/GPL contamination via convenience deps | Medium | `cargo-deny` + npm licence script as CI gates from M3 onward |
+| WebKitGTK rendering divergence | Low–Medium | design tokens kept simple (flex/grid/hairlines); optional Linux CI screenshots |
+| Updater/signing complexity post-MVP | Low | explicitly deferred, documented as roadmap; prerelease honest about SmartScreen |
+| AI-assisted drift (large unreviewed diffs) | Medium | small milestones with hard acceptance criteria; CI gates; docs as an artifact of implementation |
+| LibreOffice version drift / headless quality (M8) | Medium | sample corpus; best-effort messaging; **no perfect PDF→DOCX reconstruction promise** |
+| PDFium binary size +4–5 MB, per-platform vendoring (M6/M7) | Medium | evaluation gate before render features; optional/not shipped if size budget fails |
+| Tesseract model downloads + consent (M17) | Medium | opt-in feature pack; downloads user-initiated only; documented in PRIVACY.md |
+| FFmpeg LGPL/GPL + ~100 MB external binary (M10/M11) | Medium | opt-in feature pack; core installer unaffected; detect system install preferred |
+| RAR/unRAR exclusion (M13) | Low | unRAR licence not OSI-approved — do not integrate; unsupported status shown in UI |
+| Scanned vs native PDF confusion | Medium | explicit UI labels ("text layer found" / "scanned — OCR required"); OCR never silent |
+| PDF→DOCX reconstruction limits (M8) | Medium | document best-effort layout; manage expectations in UI and docs |
+
+---
+
+## 11. Release preparation (Milestone 20)
+
+Release-preparation work previously slotted at the old M6 ("Testing, packaging & release preparation" — **not started**) is re-homed here and planned, not done.
 
 - **Licensing:** Apache-2.0 for all original code (`LICENSE` at root), subject to dependency compatibility audits above; `NOTICE` maintained.
 - **Dependency licence auditing:** `cargo-deny` + npm licence script as CI gates (Section 6).
@@ -550,37 +910,6 @@ Order: **Image Converter → Batch Rename → PDF Merge → (optionally) PDF Spl
 - **Linux packaging:** AppImage + deb + rpm, built on CI.
 - **Automated checks:** fmt, clippy (`-D warnings`), `cargo test`, `tsc`, vitest, licence gate.
 - **Transparent documentation of offline behaviour:** zero network requests in core; optional updater off by default; every capability listed in the in-app Privacy panel.
-
----
-
-## 10. Testing strategy
-
-| Layer | Tool | What it covers | Owner of truth |
-|---|---|---|---|
-| Pure Rust | built-in `cargo test` | hashing vectors, rename planner matrix, image round-trips, PDF ops, path validation | `src-tauri/src/processing/*` |
-| Command-level | `cargo test` (invoke fns directly, no IPC) | error mapping, batch semantics, cancellation | `src-tauri/src/commands/*` |
-| TS logic | vitest | registry invariants, fuzzy matcher, queue store with a mocked-invoke adapter | `src/registry`, `src/shared/queue` |
-| UI | manual checklists + optional Playwright (M6) | keyboard flows, themes, a11y, states | `app/`, `shared/ui` |
-| System | CI matrix (windows / ubuntu) | toolchain, licence gate, packaging artifacts | `.github/workflows` |
-| Fixtures | generated-in-tests + tiny committed binaries | avoid repo bloat / licence issues | `tests/fixtures` |
-
-**Never-test-only-one-OS rule:** any file- or webview-touching feature must be exercised on both OSes in CI or in a manual Linux pass before a milestone closes.
-
----
-
-## 11. Major risks and mitigations
-
-| Risk | Severity | Mitigation |
-|---|---|---|
-| `cargo` not on PATH in VS Code terminal (confirmed on this machine) | M1 blocker | set user PATH in M1 step 1; document in README dev setup |
-| lopdf fails on malformed real-world PDFs | Medium | per-file honest errors, curated corpus, optional `pdfium` path later |
-| `libwebp-sys` MSVC C-build friction | Medium | gate WebP-lossy behind a cargo feature; fallback = WebP-lossless-only for MVP |
-| Linux packaging churn discovered late | Medium | Linux CI mandatory from M1–M2; distribution trial runs by M6, not after |
-| Scope creep and feature envy from the competitor | High | registry architecture + ADDING_A_TOOL contract makes additions cheap but *serialized*; MVP fence enforced in acceptance criteria |
-| AGPL/GPL contamination via convenience deps | Medium | `cargo-deny` + npm licence script as CI gates from M3 onward |
-| WebKitGTK rendering divergence | Low–Medium | design tokens kept simple (flex/grid/hairlines); optional Linux CI screenshots |
-| Updater/signing complexity post-MVP | Low | explicitly deferred, documented as roadmap; prerelease honest about SmartScreen |
-| AI-assisted drift (large unreviewed diffs) | Medium | small milestones with hard acceptance criteria; CI gates; docs as an artifact of implementation |
 
 ---
 
@@ -603,3 +932,5 @@ Order: **Image Converter → Batch Rename → PDF Merge → (optionally) PDF Spl
 **Milestone 1, exactly as scoped above — nothing else.** Concretely: fix the `cargo` PATH gap, `git init`, run `npm create tauri-app@latest` to scaffold the Tauri 2 + React-TS template into this directory, verify `tauri dev` hot-reload and the `tauri build` installer end-to-end, wire the two-OS CI workflow, and commit the `0001-stack.md` decision record with the actual pulled versions.
 
 This is deliberately unglamorous: it de-risks every toolchain assumption in this plan within a single session, and produces the only artifact that can't be planned around — a running, building, CI-tested skeleton.
+
+**Next milestone after M5:** M6 PDF Essentials was explicitly approved and implemented on 2026-11-06 (see Progress Tracker row 6 and Section 8). PDF↔Images remains gated: no render-based work starts until the pdfium evaluation (Section 6.4) documents licence/size go/no-go. Beyond that gate, no M7–M20 work may begin without explicit approval.

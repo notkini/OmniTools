@@ -7,6 +7,7 @@ import type { ToolCategory, ToolCategoryId, ToolDefinition } from "./types";
 const CATEGORY_LABELS: Record<ToolCategoryId, string> = {
   system: "System",
   files: "Files",
+  documents: "Documents",
 };
 
 export function getCategoryLabel(id: ToolCategoryId): ToolCategory["label"] {
@@ -21,11 +22,13 @@ import { tool as aboutTool } from "../tools/about";
 import { tool as batchRenameTool } from "../tools/batch-rename";
 import { tool as fileHashTool } from "../tools/file-hash";
 import { tool as imageConvertTool } from "../tools/image-convert";
+import { tool as pdfEssentialsTool } from "../tools/pdf-essentials";
 
 export const TOOLS: ToolDefinition[] = [
   fileHashTool,
   imageConvertTool,
   batchRenameTool,
+  pdfEssentialsTool,
   aboutTool,
 ];
 

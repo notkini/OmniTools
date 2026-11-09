@@ -116,3 +116,37 @@ export async function pickImageDestination(defaultName: string): Promise<string 
         : [{ name: "All files", extensions: ["*"] }],
   });
 }
+
+/** `All files` stays selectable so mislabeled files can still be picked —
+ * the tool reports them honestly instead of the OS hiding them. */
+const PDF_FILTERS = [
+  { name: "PDF documents", extensions: ["pdf"] },
+  { name: "All files", extensions: ["*"] },
+];
+
+/**
+ * Native multi-PDF selection for page operations and merging. Returns
+ * absolute paths, or null when the dialog was dismissed.
+ */
+export async function pickPdfFiles(): Promise<string[] | null> {
+  const selection = await open({
+    multiple: true,
+    title: "Choose PDF files",
+    filters: PDF_FILTERS,
+  });
+  if (selection === null) return null;
+  return Array.isArray(selection) ? selection : [selection];
+}
+
+/**
+ * Native save dialog for a single processed PDF output. `defaultName` is the
+ * staged output name so the suggested file name matches what was produced.
+ * Null = dismissed.
+ */
+export async function pickPdfDestination(defaultName: string): Promise<string | null> {
+  return save({
+    title: "Save PDF…",
+    defaultPath: defaultName,
+    filters: PDF_FILTERS,
+  });
+}
