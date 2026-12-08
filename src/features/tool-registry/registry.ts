@@ -23,12 +23,14 @@ import { tool as batchRenameTool } from "../tools/batch-rename";
 import { tool as fileHashTool } from "../tools/file-hash";
 import { tool as imageConvertTool } from "../tools/image-convert";
 import { tool as pdfEssentialsTool } from "../tools/pdf-essentials";
+import { tool as pdfAdvancedTool } from "../tools/pdf-advanced";
 
 export const TOOLS: ToolDefinition[] = [
   fileHashTool,
   imageConvertTool,
   batchRenameTool,
   pdfEssentialsTool,
+  pdfAdvancedTool,
   aboutTool,
 ];
 

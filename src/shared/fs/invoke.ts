@@ -150,3 +150,53 @@ export async function pickPdfDestination(defaultName: string): Promise<string | 
     filters: PDF_FILTERS,
   });
 }
+
+/** Document save-dialog filters keyed by the staged output's extension, so
+ * PDF / text / HTML conversions each propose a matching file type. */
+const DOCUMENT_FILTER_NAMES: Record<string, string> = {
+  pdf: "PDF documents",
+  txt: "Text file",
+  html: "HTML document",
+};
+
+/**
+ * Generic save dialog for staged document outputs (PDF, text, HTML). The
+ * filter follows the staged output's extension. Null = dismissed.
+ */
+export async function pickDocumentDestination(defaultName: string): Promise<string | null> {
+  const extension = defaultName.includes(".")
+    ? defaultName.slice(defaultName.lastIndexOf(".") + 1).toLowerCase()
+    : "";
+  const named = DOCUMENT_FILTER_NAMES[extension];
+  const filters =
+    extension !== "" && typeof named === "string"
+      ? [
+          { name: named, extensions: [extension] },
+          { name: "All files", extensions: ["*"] },
+        ]
+      : [{ name: "All files", extensions: ["*"] }];
+  return save({
+    title: "Save document…",
+    defaultPath: defaultName,
+    filters,
+  });
+}
+
+/**
+ * Native single-file selection for the watermark stamp image (PNG/JPEG).
+ * `All files` stays selectable so mislabeled files can still be picked —
+ * the tool reports them honestly instead of the OS hiding them.
+ * Null = dismissed (no image is chosen, nothing is queued).
+ */
+export async function pickImageStamp(): Promise<string | null> {
+  const selection = await open({
+    multiple: false,
+    title: "Choose a watermark image",
+    filters: [
+      { name: "Images (PNG · JPEG)", extensions: ["png", "jpg", "jpeg"] },
+      { name: "All files", extensions: ["*"] },
+    ],
+  });
+  if (selection === null) return null;
+  return Array.isArray(selection) ? (selection[0] ?? null) : selection;
+}

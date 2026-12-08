@@ -10,8 +10,8 @@ use crate::commands::image::{StagingState, job_cancels};
 use crate::error::{AppError, AppErrorCode};
 use crate::paths::validate_read_path;
 use crate::processing::pdfops::{
-    MAX_CONCURRENCY, MergeOutcome, OutputEntry, PdfHooks, PdfOp, PdfOutcome, load_document,
-    merge_pdfs, pdf_batch,
+    MAX_CONCURRENCY, MergeOutcome, OutputEntry, PdfHooks, PdfMetadataView, PdfOp, PdfOutcome,
+    load_document, merge_pdfs, pdf_batch, read_metadata,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -320,4 +320,15 @@ pub fn pdf_merge(
         }
         MergeOutcome::Failed { error, failures } => Err(MergeFailure { error, failures }),
     }
+}
+
+/// Read-only metadata snapshot for the inspector (M7). Thin shell over
+/// `processing::pdfops::read_metadata` — encrypted documents come back with
+/// a populated `encrypted` flag rather than an error, and the inspector
+/// renders that state honestly.
+#[tauri::command]
+pub fn pdf_read_metadata(path: String) -> Result<PdfMetadataView, AppError> {
+    let path = PathBuf::from(&path);
+    validate_read_path(&path)?;
+    read_metadata(&path)
 }

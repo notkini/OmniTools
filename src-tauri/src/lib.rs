@@ -30,6 +30,7 @@ pub fn run() {
             commands::pdf::pdf_batch_files,
             commands::pdf::pdf_cancel,
             commands::pdf::pdf_merge,
+            commands::pdf::pdf_read_metadata,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
