@@ -37,7 +37,7 @@ export interface QueueRow {
   message?: string;
 }
 
-/** One staged PDF output of an input row (mirrors Rust `OutputEntry`). */
+/** One staged PDF/Word output of an input row (mirrors Rust `OutputEntry`). */
 export interface QueueOutput {
   stagedFileId: string;
   outputPath: string;
@@ -135,6 +135,15 @@ export interface PdfProgressPayload {
   code?: string;
   message?: string;
 }
+
+/** Wire shape of `docs_batch_files`' authoritative return value. Document
+ * conversion reuses the PDF staged-output contract verbatim (Rust
+ * `DocOutcome` mirrors `PdfOutcome`), so the same reconciliaton branch
+ * handles both. */
+export type DocOutcome = PdfOutcome;
+
+/** Wire shape of `omnitools://docs-progress` payloads (same fields as PDF). */
+export type DocProgressPayload = PdfProgressPayload;
 
 export type QueueInvoke = (
   command: string,
@@ -267,7 +276,7 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
             jobId: runJobId,
             paths,
             ...extraArgs,
-        })) as readonly (ImageOutcome | PdfOutcome)[];
+        })) as readonly (ImageOutcome | PdfOutcome | DocOutcome)[];
         reconcile(pendingRows, outcomes, paths);
         phase = "finished";
       } catch (error) {
@@ -313,7 +322,7 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
   };
 
   const applyProgress = (
-    event: HashProgressPayload | ImageProgressPayload | PdfProgressPayload,
+    event: HashProgressPayload | ImageProgressPayload | PdfProgressPayload | DocProgressPayload,
   ) => {
     switch (event.phase) {
       case "started":
@@ -367,7 +376,7 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
   /** Final authoritative reconciliation from the command's return value. */
   const reconcile = (
     pendingRows: readonly QueueRow[],
-    outcomes: readonly (HashOutcome | ImageOutcome | PdfOutcome)[],
+    outcomes: readonly (HashOutcome | ImageOutcome | PdfOutcome | DocOutcome)[],
     batchPaths: readonly string[],
   ) => {
     const reported = new Set<string>();
@@ -377,8 +386,9 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
       reported.add(outcome.path);
       patchRow(outcome.path, (row) => {
         if ("outputs" in outcome) {
-          // PdfOutcome — one input row carries several staged outputs
-          // (split/extract/rotate/reorder). Save buttons key per output.
+          // PdfOutcome / DocOutcome — one input row carries several staged
+          // outputs (split/extract/rotate/reorder, office conversion). Save
+          // buttons key per output.
           const outputs = outcome.outputs;
           return {
             ...row,

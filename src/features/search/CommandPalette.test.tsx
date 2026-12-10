@@ -49,10 +49,16 @@ describe("CommandPalette", () => {
   it("moves the selection with arrow keys", () => {
     renderPalette();
     const input = screen.getByRole("combobox");
-    // Filter to a single result, then ArrowDown keeps index 0 without crashing.
+    // Filter, then assert the selection advances without assuming how many
+    // registered tools the fuzzy matcher returns for this query.
     fireEvent.change(input, { target: { value: "about" } });
+    const resultCount = screen.getAllByRole("option").length;
+    expect(resultCount).toBeGreaterThan(0);
     fireEvent.keyDown(input, { key: "ArrowDown" });
-    expect(input.getAttribute("aria-activedescendant")).toBe("palette-option-0");
+    const expectedIndex = resultCount > 1 ? 1 : 0;
+    expect(input.getAttribute("aria-activedescendant")).toBe(
+      `palette-option-${expectedIndex}`,
+    );
   });
 
   it("dismisses with Escape and restores focus", () => {

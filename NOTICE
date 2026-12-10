@@ -7,12 +7,31 @@ Copyright 2026 OmniTools Desktop contributors
 Licensed under the Apache License, Version 2.0 (the "License").
 See LICENSE for the full licence text.
 
-Third-party dependencies carry their own licences, all of them
+Third-party dependencies
+------------------------
+
+Bundled and linked dependencies carry their own licences, all of them
 Apache-2.0-compatible (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode).
-A complete, generated dependency inventory will be added here as
-part of the licence-audit work in Milestone 6 (cargo-deny + npm
-licence script, per PLAN.md Section 6).
+A complete, generated dependency inventory will be added here as part of
+the licence-audit work in Milestone 20 (cargo-deny + npm licence script,
+per PLAN.md Section 6).
 
 Notable transitive dependencies (indicative, to be audited):
 - Tauri runtime and plugins (MIT / Apache-2.0)
 - serde / serde_json (MIT / Apache-2.0)
+
+External executable used at runtime — not distributed
+-----------------------------------------------------
+
+LibreOffice (MPL-2.0)
+- OmniTools does not bundle, link, or redistribute LibreOffice binaries.
+  Office ↔ PDF conversion (Milestone 8) detects a LibreOffice installation
+  already present on the user's machine (or supplied explicitly through
+  `OMNITOOLS_SOFFICE_PATH`) and invokes it as a separate process.
+- MPL-2.0 is outside the project's preferred permissive licence set
+  (MIT / Apache-2.0 / BSD / ISC / Zlib / Unicode). This review records the
+  decision to use a system installation only; any future bundling of
+  LibreOffice binaries remains deferred and would require explicit approval.
+- Users who do not install LibreOffice keep the rest of OmniTools fully
+  functional; the Office conversion tools show an honest "engine not found"
+  message and never fake a conversion.

@@ -20,6 +20,7 @@ export function getCategoryLabel(id: ToolCategoryId): ToolCategory["label"] {
  */
 import { tool as aboutTool } from "../tools/about";
 import { tool as batchRenameTool } from "../tools/batch-rename";
+import { officeToPdfTool, pdfToWordTool } from "../tools/docs-convert";
 import { tool as fileHashTool } from "../tools/file-hash";
 import { tool as imageConvertTool } from "../tools/image-convert";
 import { tool as pdfEssentialsTool } from "../tools/pdf-essentials";
@@ -31,6 +32,8 @@ export const TOOLS: ToolDefinition[] = [
   batchRenameTool,
   pdfEssentialsTool,
   pdfAdvancedTool,
+  officeToPdfTool,
+  pdfToWordTool,
   aboutTool,
 ];
 

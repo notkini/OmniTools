@@ -20,7 +20,7 @@ Free, open-source, offline-first desktop application for Windows and Linux. Buil
 | 5 | Additional MVP tools (Image Converter, Batch Rename, PDF Merge/Split) | **In progress** - Image Converter conversion-failure fixed (2026-11-03): root causes were IPC casing mismatches on both IPC directions (opts/args sent snake_case to camelCase serde/Tauri contracts and read back wrong), `staged_file_id` lookups pointing at non-existent files (staging rewritten to a per-batch registry), and a per-render queue store. Now: cargo test 76/76 (incl. a real-fixture matrix over `test-images/`: all 4 format directions, batch, resize bounding box, no-clobber dup names, invalid input, cancellation, save-verification), clippy/fmt clean, npm test 80/80, npm run build clean, tauri dev launches clean (dev launch + no-load errors verified; interactive UI walkthrough pending user pass). **Batch Rename implemented (2026-11-05):** rewritten `commands/rename.rs` on top of the pure planner — disk-occupied targets downgraded in dry run, dependency-ordered apply with temp-name cycle breaks (swaps/rotations), two-step case-only renames (real, not fake), immediate pre-mutation overwrite rechecks, session-only undo journal (reverse order, size-change guard, failed entries stay retryable). Frontend rebuilt (BatchRename/OperationBuilder/RenamePreview + tests) against the real wire contract: debounced stale-guarded preview, per-row skip by path, Apply adopts Rust-returned paths, Undo enabled only after a successful rename with a "lost on close" note; no Cancel control. Plans/preview never compute names in TypeScript. Verified: cargo test 127/127, clippy/fmt/check clean, npm test 102/102, npm run build clean, `tauri dev` smoke launch OK, registry slot + `docs/ADDING_A_TOOL.md` route doc corrected; multi-file rename/conflict/skip/undo/case-only behaviour exercised on Windows via on-disk Rust tests (UI interaction walkthrough pending user pass). PDF Merge/Split not started. |
 | 6 | PDF Essentials (PDF Merge, Split, Extract, Rotate, Reorder, PDF↔Images) | **In progress — implemented and verified at code level (2026-11-06)**: `lopdf 0.47.0` engine added to `processing/pdfops.rs` (`pdf_batch` worker pool + `merge_pdfs` + range/order parsing, fixture PDFs generated in tests via lopdf, 26 Rust tests); `commands/pdf.rs` (`pdf_info`, `pdf_batch_files`, `pdf_cancel`, `pdf_merge`) registered in the shared staging/save flow (`save_converted`/`save_all_converted`/`discard_staged` reused; `job_cancels` made `pub(crate)`); frontend `pdf-essentials` tool in new "Documents" category (registry + `FileQueue` multi-output save buttons + queue-store `PdfOutcome` row passthrough). Verified: cargo test 155/155, clippy `-D warnings` clean, `cargo fmt --check` clean, npm test 121/121, `npm run build` clean. PDF↔Images remains gated on the pdfium evaluation (Section 6.4) — not implemented; pdfium binary licence/size still unconfirmed. UI interaction walkthrough pending user pass. |
 | 7 | Advanced PDF Tools | **In progress — implemented and verified at code level (2026-11-09)**: all nine tools shipped on `lopdf 0.47.0` (`processing/pdfops.rs` — `Metadata`, `Convert` (Text/HTML, native text only, never OCR), `Protect` (AES-256 V5/R6 per the upstream `encrypt.rs` recipe; empty owner password falls back to user password), `Unlock` (password-supplied only, no cracking), `PageNumbers`, `Watermark` (text/image, visual positions with `/Rotate` compensation, shared indirect resources), `Compress` (structural only, real sizes incl. honest no-gain), `Repair` (experimental, copy-first)) + `pdf_read_metadata` command (encrypted flag surfaced, not an error). Frontend `src/features/tools/pdf-advanced/` ("PDF Advanced", Documents) on `ToolWorkspace`/queue store/shared save flow; new `pickDocumentDestination`/`pickImageStamp` wrappers. Passwords never logged/echoed/persisted. Verified: cargo test 182/182 lib, clippy/fmt clean, npm test 144/144, `npm run build` clean. pdfium evaluation (Section 6.4) still pending — not triggered (no render-based feature shipped); UI interaction walkthrough pending user pass. |
-| 8 | Office and Document Conversion | **Planned** — not implemented. |
+| 8 | Office and Document Conversion | **In progress — implemented and verified at code level (2026-12-10)**: two direction-grouped tools (`office-to-pdf`, `pdf-to-word`) on `processing/docconv.rs` + `commands/docs.rs`. Runtime-detected system LibreOffice (no bundle, no Cargo dependency): `OMNITOOLS_SOFFICE_PATH` override, PATH scan, standard install dirs, `--version` probe. Sequential batch (LibreOffice profile locking), per-job isolated profile + copied input, 180 s timeout and process kill on cancel, collision-safe output stems, output validation (PDF page count via `lopdf`, DOCX `PK` archive signature). PDF→Word refuses scanned/image-only PDFs with OCR guidance and never OCRs silently; layout is labelled best-effort. Frontend `src/features/tools/docs-convert/` registers both tools on `ToolWorkspace`, the queue store, and the shared save flow, with a real engine-status banner. Verified: cargo test 197/197, clippy `-D warnings` clean, `cargo fmt --check` clean, npm test 150/150, `npm run build` clean. **LibreOffice is not installed on the dev machine, so real end-to-end conversion is still unverified** — the Rust matrix uses an injectable fake engine. Bundling remains deferred; licence review recorded in `NOTICE`. |
 | 9 | Advanced Image Tools | **Planned** — not implemented. |
 | 10 | Audio Tools | **Planned** — not implemented. |
 | 11 | Video Tools | **Planned** — not implemented. |
@@ -389,7 +389,7 @@ Our code: **Apache-2.0**, subject to dependency compatibility (Apache-2.0 is com
 
 | Engine | Purpose (milestone) | Licence | Status |
 |---|---|---|---|
-| **LibreOffice headless** | Office↔PDF conversion (M8) | MPL-2.0 | Candidate — **outside the preferred permissive set** (MIT/Apache-2.0/BSD/ISC/Zlib/Unicode). Licence review required before bundling; prefer detecting a system-installed LibreOffice; ship as an opt-in feature pack, never in core. Bundling decision deferred. |
+| **LibreOffice headless** | Office↔PDF conversion (M8) | MPL-2.0 | **Detected system install (M8, code-level 2026-12-10).** Never bundled and never linked: discovery checks `OMNITOOLS_SOFFICE_PATH`, `PATH`, then standard install dirs, with a `--version` probe. Licence review recorded in `NOTICE`; MPL-2.0 is outside the preferred permissive set, so any future bundling still requires explicit approval. |
 | **PDFium** (`pdfium-render`) | Advanced PDF render/extract/compress (M6/M7) | Apache-2.0 | Sanctioned heavyweight; +4–5 MB binary, vendored per-platform. Evaluation gate before M6 render features (PDF→JPG/PNG, Images→PDF). |
 | **Tesseract** | OCR (M17) | Apache-2.0 + traineddata language-model downloads | Opt-in feature pack with explicit user consent; models downloaded on demand; never in core or MVP. |
 | **FFmpeg** | Audio/video processing (M10/M11) | LGPL/GPL builds | External executable (~100 MB); provenance and licence audit required; opt-in feature pack; download-on-demand vs bundled deferred. Core installer stays small. |
@@ -570,29 +570,41 @@ Order: Image Converter → Batch Rename → PDF Merge → (optionally) PDF Split
 
 ---
 
-### Milestone 8 — Office and Document Conversion (planned)
+### Milestone 8 — Office and Document Conversion
 
 **Goal:** Convert office documents to and from PDF, grouped by conversion direction — **one tool per direction, never one tool per format pair.**
+
+**Status:** In progress — implemented and verified at code level (2026-12-10). LibreOffice is detected from a system installation and is never bundled. The dev machine has no LibreOffice, so real end-to-end conversion on Windows/Linux is still pending; the Rust suite exercises the full batch pipeline with an injectable fake engine.
 
 **Tools:**
 
 1. **Office → PDF** — Word (.docx/.doc), Excel (.xlsx/.xls), PowerPoint (.pptx/.ppt), ODT/ODS/ODP, RTF, TXT, HTML → PDF.
-2. **PDF → Office** — PDF → Word (advanced); PDF → XLSX/PPTX (advanced, later).
+2. **PDF → Office** — PDF → Word (advanced); PDF → XLSX/PPTX (advanced, later — not implemented).
 
-**Technical notes:**
+**Delivered (2026-12-10):**
 
-- Engine candidate: **LibreOffice headless** (MPL-2.0). Licence review required (outside the preferred permissive set) — prefer detecting a system install; opt-in feature pack; bundling deferred. Offline once installed.
-- **Do not promise perfect PDF→DOCX reconstruction.** Text extraction is faithful; layout reconstruction (tables, columns, forms, floating objects) is best-effort and may degrade. UI states this plainly.
-- **Native vs scanned:** text-based PDFs convert natively; scanned/image-only PDFs require OCR (M17, opt-in) before meaningful text conversion.
-- Thin `std::process` shell invoking LibreOffice with scoped paths via `paths.rs`; validate output exists and is a well-formed PDF (page count > 0) before reporting success.
+- `processing/docconv.rs` — pure `DocOp` wire model (`office_to_pdf`, `pdf_to_word`), engine abstraction (`ConversionInvoker`) so tests need no real LibreOffice, sequential batch runner with cancellation checkpoints, per-file outcomes, hooks, and staged outputs.
+- Engine discovery — `OMNITOOLS_SOFFICE_PATH` (authoritative when set), `PATH`, standard Windows/Linux install dirs; every candidate must pass a `--version` probe. Missing engine is returned as structured `DocEngineInfo`, never a crash.
+- Execution — `soffice --headless --norestore --invisible …` with a unique `-env:UserInstallation` profile per job, copied input under a collision-safe stem, 180-second timeout, process kill on cancel, and work-directory cleanup on every exit path. Sequential because LibreOffice locks its profile.
+- Output validation — Office→PDF must load via `lopdf` with page count > 0; PDF→DOCX must carry the `PK` ZIP signature. A reported engine success with a missing/invalid output becomes an honest per-file failure.
+- PDF→Word policy — native text layer only. Scanned/image-only PDFs are refused with explicit OCR guidance; layout reconstruction is labelled best-effort in the UI. No OCR, no fidelity promise, no silent data invention.
+- `commands/docs.rs` — `docs_engine_info`, `docs_batch_files`, `docs_cancel`; reuses the shared `StagingManager` / `save_converted` / `save_all_converted` / `discard_staged` flow and `job_cancels`.
+- Frontend `src/features/tools/docs-convert/` — two registry tools (“Office → PDF”, “PDF → Word”) sharing one batch page; real engine banner with retry, per-file queue statuses, PDF page counts, per-output and save-all document dialogs, and the `docx` save filter.
 
-**Files:** `src-tauri/src/commands/docs.rs` (planned for M8, not yet created), `processing/docconv.rs` (planned for M8, not yet created), `src/features/tools/docs-*/` (planned).
+**Verification (real results, 2026-12-10):**
 
-**Verification:** convert sample .docx/.xlsx/.pptx/.odt on Windows + Linux; assert output PDF opens with page count > 0; best-effort round-trip docx→pdf→docx compared for text presence (not byte-identical — never promise fidelity); unsupported input yields per-file error.
+- `cargo test` — **197 passed, 0 failed**. The document suite covers the full format matrix, collision-safe stems, argument construction (including the `writer_pdf_import` filter), valid-PDF and PK-DOCX output checks, missing-output honesty, engine failure, scanned-PDF refusal (engine never invoked), unsupported extensions, cancellation, hook counts, and the exact serialized wire shape.
+- `cargo clippy --all-targets -- -D warnings` — clean.
+- `cargo fmt --check` — clean.
+- `npm test` — **150 passed, 0 failed** (6 new document-conversion UI tests).
+- `npm run build` (tsc strict + Vite) — clean.
+- **Not yet verified:** a real LibreOffice conversion end-to-end on either OS. LibreOffice is absent from the dev machine and CI does not install it. This remains the milestone’s open acceptance item.
 
-**Acceptance:** Office → PDF usable end-to-end on both OSes (where LibreOffice is available); unsupported/missing engine → honest error, no crash; licence review recorded in NOTICE.
+**Files:** `src-tauri/src/processing/docconv.rs`, `src-tauri/src/commands/docs.rs`, `src/features/tools/docs-convert/` (`DocsConvert.tsx` + two manifests/wrappers + tests), registry and `src/shared/fs/invoke.ts` additions.
 
-**Risks:** LibreOffice version drift changes output quality (mitigation: sample corpus, best-effort messaging); MPL-2.0 blocks bundling (mitigation: detect system install, feature pack); headless server profile on Linux needs `libreoffice --headless` + runtime deps in CI.
+**Acceptance:** Office → PDF usable end-to-end on both OSes (where LibreOffice is available) — **pending real-engine verification**; unsupported/missing engine → honest error, no crash — **met and unit-tested**; licence review recorded in `NOTICE` — **met**.
+
+**Risks:** LibreOffice version drift changes output quality (mitigation: best-effort messaging, sample corpus when a real engine is available); MPL-2.0 blocks bundling (mitigation: detect system install, never link or ship binaries); Linux headless installs need LibreOffice runtime dependencies in environments that expect conversion to work.
 
 ---
 

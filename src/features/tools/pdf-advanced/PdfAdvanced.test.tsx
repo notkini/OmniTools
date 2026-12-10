@@ -78,7 +78,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.resetAllMocks();
+  // Keep implementations alive past the test body so a late passive effect
+  // still gets a promise from the mocked adapter.
+  vi.clearAllMocks();
   __resetPdfAdvancedQueueStoreForTests();
 });
 

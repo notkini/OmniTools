@@ -66,7 +66,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.resetAllMocks();
+  // Keep implementations alive past the test body: a late passive effect must
+  // still receive a promise from the mocked adapter (see PDF Essentials test).
+  vi.clearAllMocks();
   __resetImageQueueStoreForTests();
 });
 

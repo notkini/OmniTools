@@ -19,16 +19,23 @@ OmniTools does the opposite:
   search away.
 - **Open source (Apache-2.0)** — inspect the code, fork it, self-build it.
 
-## What OmniTools will do
+## What's inside
 
-The suite is being built milestone by milestone. Planned tools:
+The suite is built milestone by milestone. Currently included:
 
-| Tool | What it will do |
+| Tool | What it does |
 |---|---|
 | **File Hasher** | SHA-256 checksums for single files or whole batches, with a verify mode to confirm nothing got corrupted |
 | **Image Converter** | Convert between PNG, JPEG, and WebP, with resize and quality/compression options |
 | **Batch Rename** | Rename hundreds of files with preview, collision detection, and undo |
-| **PDF Merge / Split** | Combine PDFs or extract page ranges — without uploading a single page anywhere |
+| **PDF Essentials** | Merge, split, extract, rotate, and reorder PDF pages |
+| **PDF Advanced** | Metadata editing, text/HTML conversion, password protect/unlock, page numbers, watermarks, structural compression, and experimental repair |
+| **Office → PDF** | Convert Word, Excel, PowerPoint, ODF, RTF, TXT, and HTML documents to PDF using a locally installed LibreOffice |
+| **PDF → Word** | Convert text-based PDFs to Word documents with best-effort layout — scanned PDFs are refused with OCR guidance |
+
+Office conversion uses a **LibreOffice installation already on your machine**;
+OmniTools does not bundle or download it. If it is missing, the tool says so
+plainly instead of pretending to convert. Everything else runs fully offline.
 
 Everything ships with the same model: drag files in, watch each file's
 status individually, and get a clear reason if one fails.
@@ -56,16 +63,9 @@ and [`PLAN.md`](PLAN.md) for the full roadmap.
 
 ---
 
-## 🔨 Something's cooking…
+## Roadmap
 
-The skeleton, navigation, and command palette are in. Now the real tools
-are being forged:
-
-```
-- File Hasher        — in the forge
-- Image Converter    — queued up
-- Batch Rename       — planned
-- PDF Merge/Split    — planned
-```
-
-Stay tuned — this is where the good stuff lands.
+The suite continues milestone by milestone: advanced image tools, audio and
+video processing, developer/data converters, archives, file and folder
+utilities, OCR, and production packaging. See [`PLAN.md`](PLAN.md) for the
+full roadmap, acceptance criteria, and current progress.

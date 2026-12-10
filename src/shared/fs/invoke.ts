@@ -151,10 +151,51 @@ export async function pickPdfDestination(defaultName: string): Promise<string | 
   });
 }
 
+/** Office formats accepted by LibreOffice for Office → PDF. Kept in sync with
+ * the Rust `OFFICE_INPUT_EXTENSIONS` matrix. `All files` stays selectable so
+ * mislabeled inputs can still be picked — the tool then rejects them honestly
+ * instead of the OS silently hiding them. */
+const OFFICE_FILTERS = [
+  {
+    name: "Office documents (Word · Excel · PowerPoint · ODF · RTF · TXT · HTML)",
+    extensions: [
+      "doc",
+      "docx",
+      "xls",
+      "xlsx",
+      "ppt",
+      "pptx",
+      "odt",
+      "ods",
+      "odp",
+      "rtf",
+      "txt",
+      "html",
+      "htm",
+    ],
+  },
+  { name: "All files", extensions: ["*"] },
+];
+
+/**
+ * Native multi-file selection for Office → PDF. Returns absolute paths, or
+ * null when the dialog was dismissed.
+ */
+export async function pickOfficeFiles(): Promise<string[] | null> {
+  const selection = await open({
+    multiple: true,
+    title: "Choose office documents",
+    filters: OFFICE_FILTERS,
+  });
+  if (selection === null) return null;
+  return Array.isArray(selection) ? selection : [selection];
+}
+
 /** Document save-dialog filters keyed by the staged output's extension, so
- * PDF / text / HTML conversions each propose a matching file type. */
+ * PDF / Word / text / HTML conversions each propose a matching file type. */
 const DOCUMENT_FILTER_NAMES: Record<string, string> = {
   pdf: "PDF documents",
+  docx: "Word document",
   txt: "Text file",
   html: "HTML document",
 };

@@ -77,7 +77,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.resetAllMocks();
+  // clearAllMocks (not resetAllMocks): keep implementations alive until the
+  // next test's beforeEach. A state update from a passive effect can land
+  // after the test body ends; resetting to `undefined` would make the mocked
+  // promise-returning adapter throw instead of resolving.
+  vi.clearAllMocks();
   __resetPdfQueueStoreForTests();
 });
 
