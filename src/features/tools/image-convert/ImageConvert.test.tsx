@@ -321,6 +321,64 @@ describe("Image Converter - invoke integration", () => {
   });
 });
 
+describe("Image Converter - advanced formats (M9)", () => {
+  it("offers GIF, TIFF, ICO, BMP and AVIF output formats", () => {
+    renderWithProviders(<ImageConvertPage />);
+    const formatSelect = screen.getByRole("combobox") as HTMLSelectElement;
+    const values = Array.from(formatSelect.options).map((option) => option.value);
+    expect(values).toEqual([
+      "png",
+      "jpeg",
+      "webp",
+      "gif",
+      "tiff",
+      "ico",
+      "bmp",
+      "avif",
+    ]);
+  });
+
+  it("shows the quality slider for AVIF output", () => {
+    renderWithProviders(<ImageConvertPage />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "avif" } });
+    expect(screen.getByRole("slider")).toBeDefined();
+  });
+
+  it("passes an explicit SVG render width to convert_files", async () => {
+    await addFiles(["C:\\images\\test.png"]);
+    fireEvent.change(screen.getByLabelText("SVG width"), {
+      target: { value: "512" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /convert 1 file/i }));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith(
+        "convert_files",
+        expect.objectContaining({ svgRenderWidth: 512 }),
+      );
+    });
+  });
+
+  it("sends null for SVG width when the field is blank", async () => {
+    await addFiles(["C:\\images\\test.png"]);
+    fireEvent.click(screen.getByRole("button", { name: /convert 1 file/i }));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith(
+        "convert_files",
+        expect.objectContaining({ svgRenderWidth: null }),
+      );
+    });
+  });
+
+  it("accepts HEIC so Rust can return its explicit unsupported message", async () => {
+    mockPickImageFiles.mockResolvedValue(["C:\\images\\photo.heic"]);
+    renderWithProviders(<ImageConvertPage />);
+    fireEvent.click(screen.getByRole("button", { name: /add images/i }));
+    await waitFor(() => {
+      expect(screen.getByText("photo.heic")).toBeDefined();
+    });
+  });
+});
+
 describe("Queue store - removePath", () => {
   it("removes a single row by path", () => {
     const store = createQueueStore({

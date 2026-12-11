@@ -5,8 +5,8 @@
 use crate::error::{AppError, AppErrorCode};
 use crate::paths::{validate_read_path, validate_write_path};
 use crate::processing::imaging::{
-    ImageFormat, ImageHooks, ImageOutcome, MAX_IMAGE_HEIGHT, MAX_IMAGE_WIDTH, MAX_TOTAL_PIXELS,
-    SINGLE_IMAGE_MEMORY_BUDGET_BYTES, convert_batch,
+    ImageHooks, ImageOutcome, MAX_IMAGE_HEIGHT, MAX_IMAGE_WIDTH, MAX_TOTAL_PIXELS,
+    SINGLE_IMAGE_MEMORY_BUDGET_BYTES, convert_batch_with_svg_width,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -256,6 +256,7 @@ pub fn convert_files(
     paths: Vec<String>,
     state: tauri::State<'_, StagingState>,
     opts: crate::processing::imaging::ConvertOpts,
+    svg_render_width: Option<u32>,
 ) -> Vec<ImageOutcome> {
     use tauri::Emitter;
 
@@ -334,11 +335,7 @@ pub fn convert_files(
                         height,
                         ..
                     } => {
-                        let format_str = match format {
-                            ImageFormat::Png => "png".to_string(),
-                            ImageFormat::Jpeg => "jpeg".to_string(),
-                            ImageFormat::WebP => "webp".to_string(),
-                        };
+                        let format_str = format.wire_name().to_string();
                         (
                             ImageProgressPhase::Completed,
                             Some(*input_size_bytes),
@@ -389,10 +386,11 @@ pub fn convert_files(
         }),
     });
 
-    let batch_outcomes = convert_batch(
+    let batch_outcomes = convert_batch_with_svg_width(
         &valid_paths,
         &staging_dir,
         &opts,
+        svg_render_width,
         4, // MAX_CONCURRENCY — same bounded pool as the hasher
         cancel,
         hooks,

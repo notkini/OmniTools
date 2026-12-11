@@ -24,9 +24,27 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff", "ico", "bmp", "avif"] }
 tempfile = "3"
 lopdf = { version = "0.47", features = ["embed_image"] }
+# M9 advanced image tools. All licences audited (MIT / Apache-2.0 / BSD):
+# resvg (Apache-2.0 OR MIT) SVG rasterization; kamadak-exif (BSD-2-Clause)
+# EXIF read; imageproc (MIT) + ab_glyph (Apache-2.0) text watermark; ico (MIT)
+# multi-size ICO; base64 (MIT OR Apache-2.0) data-URI conversion; png (MIT OR
+# Apache-2.0) lossless PNG re-encoding; gif/tiff direct deps for honest
+# animated/multi-page rejection (both already resolved via `image`).
+# oxipng was evaluated and rejected: its libdeflate-sys C build fails under
+# MSVC's default C mode unless CFLAGS=/std:c11 is injected, which we will not
+# impose on source builds. The pure-Rust `png` encoder replaces it.
+resvg = "0.51"
+kamadak-exif = "0.6"
+imageproc = { version = "0.27", default-features = false, features = ["text"] }
+ab_glyph = "0.2"
+ico = "0.6"
+base64 = "0.23"
+png = "0.18"
+gif = "0.14"
+tiff = "0.11"
 # Secure randomness for the AES-256 file-encryption key (M7 Password Protect).
 # MIT OR Apache-2.0; same version lopdf already resolves.
 rand = "0.10"

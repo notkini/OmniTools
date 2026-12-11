@@ -24,13 +24,26 @@ const IMAGE_SAVE_EVENT = "omnitools://image-save";
 const THUMBNAIL_COMMAND = "image_thumbnail";
 const DISCARD_COMMAND = "discard_staged";
 
-type OutputFormat = "png" | "jpeg" | "webp";
+type OutputFormat =
+  | "png"
+  | "jpeg"
+  | "webp"
+  | "gif"
+  | "tiff"
+  | "ico"
+  | "bmp"
+  | "avif";
 type SaveState = "ready" | "saving" | "saved" | "saveError";
 
 const FORMAT_LABELS: Record<OutputFormat, string> = {
   png: "PNG",
   jpeg: "JPEG",
   webp: "WebP",
+  gif: "GIF",
+  tiff: "TIFF",
+  ico: "ICO",
+  bmp: "BMP",
+  avif: "AVIF",
 };
 
 /** Wire value (`ImageFormat` serde names) → display label. */
@@ -38,11 +51,31 @@ const WIRE_FORMAT_LABELS: Record<string, string> = {
   png: "PNG",
   jpeg: "JPEG",
   webp: "WebP",
+  gif: "GIF",
+  tiff: "TIFF",
+  ico: "ICO",
+  bmp: "BMP",
+  avif: "AVIF",
+  svg: "SVG",
 };
 
-/** Only the formats the bundled decoders genuinely support (Cargo `image`
- * features: png · jpeg · webp). Anything else is refused at add-time. */
-const ACCEPTED_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp"]);
+/** Accepted inputs. Formats without a bundled decoder (HEIC/HEIF, AVIF input)
+ * are still accepted so Rust can return its precise per-file explanation. */
+const ACCEPTED_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "tif",
+  "tiff",
+  "ico",
+  "bmp",
+  "avif",
+  "svg",
+  "heic",
+  "heif",
+]);
 
 /** Mirrors `MAX_IMAGE_WIDTH/HEIGHT` in Rust (`image_limits`); clamped here
  * so the dialog can never submit a value the backend must reject. */
@@ -140,6 +173,7 @@ export default function ImageConvertPage() {
   const store = useMemo(() => loadImageQueueStore(), []);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>("jpeg");
   const [quality, setQuality] = useState(85);
+  const [svgWidth, setSvgWidth] = useState("");
   const [resizeEnabled, setResizeEnabled] = useState(false);
   const [maxWidth, setMaxWidth] = useState("");
   const [maxHeight, setMaxHeight] = useState("");
@@ -238,7 +272,7 @@ export default function ImageConvertPage() {
         const shown = names.slice(0, 3).join(", ");
         const more = names.length > 3 ? ` and ${names.length - 3} more` : "";
         toast(
-          `Not allowed: ${shown}${more} — only PNG, JPEG and WebP image files can be added.`,
+          `Not allowed: ${shown}${more} — supported inputs are PNG, JPEG, WebP, GIF, TIFF, ICO, BMP, AVIF, SVG and HEIC/HEIF.`,
           "error",
         );
       }
@@ -277,15 +311,27 @@ export default function ImageConvertPage() {
       }
       resize = { maxWidth: width, maxHeight: height };
     }
+    let svgRenderWidth: number | null = null;
+    if (svgWidth.trim() !== "") {
+      const width = Number.parseInt(svgWidth, 10);
+      if (!(width >= 1 && width <= MAX_DIMENSION_PX)) {
+        toast(`SVG width must be a whole number from 1 to ${MAX_DIMENSION_PX} px.`, "error");
+        return;
+      }
+      svgRenderWidth = width;
+    }
     try {
       // Wire contract: `ConvertOpts` is serde camelCase — outputFormat,
-      // quality, resize.maxWidth / resize.maxHeight.
+      // quality, resize.maxWidth / resize.maxHeight. `svgRenderWidth` binds
+      // to the command's `svg_render_width` (null = natural SVG size).
       await store.run({
         opts: {
           outputFormat,
-          quality: outputFormat === "jpeg" ? quality : undefined,
+          quality:
+            outputFormat === "jpeg" || outputFormat === "avif" ? quality : undefined,
           resize,
         },
+        svgRenderWidth,
       });
       const totals = store.getState().totals;
       const failed = totals.failed + totals.canceled;
@@ -307,6 +353,7 @@ export default function ImageConvertPage() {
     resizeEnabled,
     maxWidth,
     maxHeight,
+    svgWidth,
     outputFormat,
     quality,
     store,
@@ -527,7 +574,7 @@ export default function ImageConvertPage() {
   return (
     <ToolWorkspace
       dropLabel="Add images"
-      formatHint="PNG · JPEG · WebP"
+      formatHint="PNG · JPEG · WebP · GIF · TIFF · ICO · BMP · AVIF · SVG · HEIC"
       multiple
       onFiles={handleFiles}
       onBrowse={pickImageFiles}
@@ -560,11 +607,11 @@ export default function ImageConvertPage() {
             }))}
             onChange={(value) => {
               setOutputFormat(value);
-              if (value !== "jpeg") setQuality(85);
+              if (value !== "jpeg" && value !== "avif") setQuality(85);
             }}
-            hint="PNG and WebP stay lossless."
+            hint="Quality applies to JPEG and AVIF; other outputs are lossless."
           />
-          {outputFormat === "jpeg" && (
+          {outputFormat === "jpeg" || outputFormat === "avif" ? (
             <div className="option-group">
               <div className="option-row">
                 <label className="option-label" htmlFor="jpeg-quality">
@@ -582,10 +629,34 @@ export default function ImageConvertPage() {
                 <span className="option-value">{quality}</span>
               </div>
               <span className="option-hint">
-                Transparency flattens onto white.
+                {outputFormat === "jpeg"
+                  ? "Transparency flattens onto white."
+                  : "AVIF is lossy at this quality; encoding is slower than JPEG."}
               </span>
             </div>
-          )}
+          ) : null}
+          <div className="option-group">
+            <div className="option-row">
+              <label className="option-label" htmlFor="svg-render-width">
+                SVG width
+              </label>
+              <input
+                id="svg-render-width"
+                type="number"
+                min="1"
+                max={MAX_DIMENSION_PX}
+                value={svgWidth}
+                onChange={(e) => setSvgWidth(e.target.value)}
+                placeholder="Natural size"
+                disabled={isRunning}
+              />
+              <span className="option-hint">px</span>
+            </div>
+            <span className="option-hint">
+              SVG inputs rasterize at this width. Leave blank to use the
+              document&apos;s own size.
+            </span>
+          </div>
           <div className="option-group">
             <div className="option-row">
               <label className="option-label option-label--toggle" htmlFor="resize-toggle">

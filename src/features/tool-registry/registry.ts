@@ -22,13 +22,25 @@ import { tool as aboutTool } from "../tools/about";
 import { tool as batchRenameTool } from "../tools/batch-rename";
 import { officeToPdfTool, pdfToWordTool } from "../tools/docs-convert";
 import { tool as fileHashTool } from "../tools/file-hash";
+import { tool as imageBase64Tool } from "../tools/image-base64";
+import { tool as imageCompressTool } from "../tools/image-compress";
 import { tool as imageConvertTool } from "../tools/image-convert";
+import { tool as imageCropTool } from "../tools/image-crop";
+import { tool as imageFaviconTool } from "../tools/image-favicon";
+import { tool as imageMetadataTool } from "../tools/image-metadata";
+import { tool as imageWatermarkTool } from "../tools/image-watermark";
 import { tool as pdfEssentialsTool } from "../tools/pdf-essentials";
 import { tool as pdfAdvancedTool } from "../tools/pdf-advanced";
 
 export const TOOLS: ToolDefinition[] = [
   fileHashTool,
   imageConvertTool,
+  imageCompressTool,
+  imageCropTool,
+  imageWatermarkTool,
+  imageMetadataTool,
+  imageFaviconTool,
+  imageBase64Tool,
   batchRenameTool,
   pdfEssentialsTool,
   pdfAdvancedTool,

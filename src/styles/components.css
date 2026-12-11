@@ -1348,3 +1348,87 @@ button.sidebar-brand {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* ---------- Advanced image tools (M9) ---------- */
+
+.crop-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+
+.crop-grid .field {
+  width: 7.5rem;
+}
+
+.image-preview-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.image-preview {
+  max-width: min(100%, 360px);
+  max-height: 240px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
+.metadata-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.metadata-group {
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.metadata-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  cursor: pointer;
+}
+
+.metadata-file {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.metadata-meta {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.metadata-entries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: var(--s3) 0 0;
+}
+
+.metadata-entries div {
+  display: grid;
+  grid-template-columns: minmax(140px, 32%) 1fr;
+  gap: var(--s3);
+}
+
+.metadata-entries dt {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+.metadata-entries dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+

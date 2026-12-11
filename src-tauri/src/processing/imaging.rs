@@ -19,7 +19,7 @@ use image::ImageEncoder;
 /// Counter for generating unique staged_file_ids.
 static STAGED_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn next_staged_id() -> String {
+pub(crate) fn next_staged_id() -> String {
     let n = STAGED_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("staged-{n}")
 }
@@ -55,7 +55,8 @@ pub enum ImageOutcome {
     Canceled { path: PathBuf },
 }
 
-/// Output image format. Serde names are lowercase wire values.
+/// Image format. Serde names are lowercase wire values. `Svg` is input-only:
+/// it is accepted for rasterization but never offered as an output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImageFormat {
     #[serde(rename = "png")]
@@ -64,6 +65,55 @@ pub enum ImageFormat {
     Jpeg,
     #[serde(rename = "webp")]
     WebP,
+    #[serde(rename = "gif")]
+    Gif,
+    #[serde(rename = "tiff")]
+    Tiff,
+    #[serde(rename = "ico")]
+    Ico,
+    #[serde(rename = "bmp")]
+    Bmp,
+    #[serde(rename = "avif")]
+    Avif,
+    #[serde(rename = "svg")]
+    Svg,
+}
+
+impl ImageFormat {
+    /// File extension used for staged outputs.
+    pub fn extension(self) -> &'static str {
+        match self {
+            ImageFormat::Png => "png",
+            ImageFormat::Jpeg => "jpg",
+            ImageFormat::WebP => "webp",
+            ImageFormat::Gif => "gif",
+            ImageFormat::Tiff => "tiff",
+            ImageFormat::Ico => "ico",
+            ImageFormat::Bmp => "bmp",
+            ImageFormat::Avif => "avif",
+            ImageFormat::Svg => "svg",
+        }
+    }
+
+    /// Lowercase wire/display name (`jpeg`, `webp`, …).
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            ImageFormat::Png => "png",
+            ImageFormat::Jpeg => "jpeg",
+            ImageFormat::WebP => "webp",
+            ImageFormat::Gif => "gif",
+            ImageFormat::Tiff => "tiff",
+            ImageFormat::Ico => "ico",
+            ImageFormat::Bmp => "bmp",
+            ImageFormat::Avif => "avif",
+            ImageFormat::Svg => "svg",
+        }
+    }
+
+    /// Formats this module can encode. SVG is read-only by design.
+    pub fn is_writable(self) -> bool {
+        !matches!(self, ImageFormat::Svg)
+    }
 }
 
 /// User-facing conversion options — serialized across IPC as camelCase JSON.
@@ -115,11 +165,12 @@ struct ImageBatchShared {
     slots: Mutex<Vec<Option<ImageOutcome>>>,
 }
 
-/// One input file paired with its pre-allocated output path.
-#[derive(Clone)]
-struct ImageJob {
-    path: PathBuf,
-    output_path: PathBuf,
+/// One input file paired with its pre-allocated output path. Public so the
+/// advanced image tools (`imageops.rs`) reuse the same bounded worker pool.
+#[derive(Clone, Debug)]
+pub struct ImageJob {
+    pub path: PathBuf,
+    pub output_path: PathBuf,
 }
 
 impl ImageBatchShared {
@@ -226,20 +277,238 @@ fn is_animated_apng(path: &Path) -> Result<bool, AppError> {
     Ok(false)
 }
 
-/// Decode an image from a path, applying EXIF orientation where supported
-/// (JPEG and WebP). PNG is passed through without orientation transform.
-fn decode_image(path: &Path, cancel: &AtomicBool) -> Result<image::DynamicImage, AppError> {
-    // Animation rejection before any pixel decoding.
-    if path.extension().and_then(|e| e.to_str()) == Some("webp") && is_animated_webp(path)? {
+/// Detect animated GIF by reading at most two frames. Structural failures are
+/// left to the real decoder so malformed files still get a precise error.
+fn is_animated_gif(path: &Path) -> Result<bool, AppError> {
+    let header = read_header(path, 6)?;
+    if header.len() < 6 || &header[0..3] != b"GIF" {
+        return Ok(false);
+    }
+    let file = File::open(path).map_err(|e| AppError::from_io_with_path(&e, path))?;
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::Indexed);
+    let Ok(mut decoder) = options.read_info(file) else {
+        return Ok(false);
+    };
+    let Ok(first) = decoder.read_next_frame() else {
+        return Ok(false);
+    };
+    if first.is_none() {
+        return Ok(false);
+    }
+    Ok(matches!(decoder.read_next_frame(), Ok(Some(_))))
+}
+
+/// Detect multi-page TIFF without decoding pixels. A malformed header falls
+/// through to the real decoder for an honest error.
+fn is_multipage_tiff(path: &Path) -> Result<bool, AppError> {
+    let header = read_header(path, 4)?;
+    let is_tiff = header.len() == 4
+        && ((&header[0..2] == b"II" && &header[2..4] == [0x2A, 0x00])
+            || (&header[0..2] == b"MM" && &header[2..4] == [0x00, 0x2A]));
+    if !is_tiff {
+        return Ok(false);
+    }
+    let file = File::open(path).map_err(|e| AppError::from_io_with_path(&e, path))?;
+    let Ok(decoder) = tiff::decoder::Decoder::new(file) else {
+        return Ok(false);
+    };
+    Ok(decoder.more_images())
+}
+
+/// True when the path is an SVG document (by extension or XML/SVG prologue).
+fn is_svg(path: &Path) -> bool {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg") || ext.eq_ignore_ascii_case("svgz"))
+    {
+        return true;
+    }
+    let Ok(header) = read_header(path, 1024) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&header);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    trimmed.starts_with("<svg")
+        || trimmed.starts_with("<?xml")
+        || (trimmed.starts_with("<!--") && trimmed.contains("<svg"))
+}
+
+/// Rasterize an SVG at the requested width (natural width when absent),
+/// fitted inside the global pixel limits. Fonts come from the system.
+fn rasterize_svg(
+    path: &Path,
+    requested_width: Option<u32>,
+    cancel: &AtomicBool,
+) -> Result<image::DynamicImage, AppError> {
+    let data = std::fs::read(path).map_err(|e| AppError::from_io_with_path(&e, path))?;
+    let options = resvg::usvg::Options {
+        resources_dir: path.parent().map(|parent| parent.to_path_buf()),
+        ..resvg::usvg::Options::default()
+    };
+    let font_resolver = resvg::usvg::FontdbResolver::system();
+    let resolvers = resvg::usvg::Resolvers {
+        font: &font_resolver,
+        ..resvg::usvg::Resolvers::default()
+    };
+
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AppError::new(AppErrorCode::Canceled, "canceled"));
+    }
+
+    let tree = resvg::usvg::Tree::from_data(&data, &options, &resolvers).map_err(|error| {
+        AppError::new(
+            AppErrorCode::InvalidInput,
+            format!("invalid SVG {}: {error}", path.display()),
+        )
+    })?;
+
+    let size = tree.size();
+    let natural_width = size.width();
+    let natural_height = size.height();
+    if !natural_width.is_finite()
+        || !natural_height.is_finite()
+        || natural_width <= 0.0
+        || natural_height <= 0.0
+    {
+        return Err(AppError::new(
+            AppErrorCode::InvalidInput,
+            format!("SVG has no usable dimensions: {}", path.display()),
+        ));
+    }
+
+    let target_width = f64::from(requested_width.filter(|w| *w > 0).unwrap_or_else(|| {
+        f64::from(natural_width).clamp(1.0, f64::from(MAX_IMAGE_WIDTH)) as u32
+    }));
+    let mut scale = target_width / f64::from(natural_width);
+    // Always fit both axes, so a very tall/wide SVG cannot exceed the limits.
+    scale = scale.min(f64::from(MAX_IMAGE_WIDTH) / f64::from(natural_width));
+    scale = scale.min(f64::from(MAX_IMAGE_HEIGHT) / f64::from(natural_height));
+    let width = (f64::from(natural_width) * scale).round().max(1.0) as u32;
+    let height = (f64::from(natural_height) * scale).round().max(1.0) as u32;
+
+    if u64::from(width) * u64::from(height) > MAX_TOTAL_PIXELS {
+        return Err(AppError::new(
+            AppErrorCode::InvalidInput,
+            format!(
+                "SVG renders to {width}x{height}, exceeding the {MAX_TOTAL_PIXELS} pixel limit"
+            ),
+        ));
+    }
+    if estimate_peak_memory(width, height, 4) > SINGLE_IMAGE_MEMORY_BUDGET_BYTES {
+        return Err(AppError::new(
+            AppErrorCode::InvalidInput,
+            format!("estimated memory for a {width}x{height} SVG exceeds the single-image budget"),
+        ));
+    }
+
+    let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(width, height) else {
+        return Err(AppError::new(
+            AppErrorCode::Io,
+            format!("could not allocate a {width}x{height} SVG canvas"),
+        ));
+    };
+
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AppError::new(AppErrorCode::Canceled, "canceled"));
+    }
+
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale as f32, scale as f32),
+        &mut pixmap.as_mut(),
+    );
+
+    let mut data = pixmap.take();
+    // tiny-skia stores premultiplied alpha; `image` expects straight alpha.
+    for pixel in data.chunks_exact_mut(4) {
+        let alpha = pixel[3];
+        if alpha == 0 {
+            pixel[0] = 0;
+            pixel[1] = 0;
+            pixel[2] = 0;
+        } else if alpha != 255 {
+            let inv = 255.0 / f32::from(alpha);
+            pixel[0] = (f32::from(pixel[0]) * inv).round().min(255.0) as u8;
+            pixel[1] = (f32::from(pixel[1]) * inv).round().min(255.0) as u8;
+            pixel[2] = (f32::from(pixel[2]) * inv).round().min(255.0) as u8;
+        }
+    }
+
+    let rgba = image::RgbaImage::from_raw(width, height, data).ok_or_else(|| {
+        AppError::new(
+            AppErrorCode::Io,
+            format!("SVG rasterization produced an invalid buffer: {}", path.display()),
+        )
+    })?;
+    Ok(image::DynamicImage::ImageRgba8(rgba))
+}
+
+/// Decode an image from a path at the SVG's natural size. Applies EXIF
+/// orientation where supported (JPEG and WebP) and rejects animated/MP inputs.
+pub fn decode_image(path: &Path, cancel: &AtomicBool) -> Result<image::DynamicImage, AppError> {
+    decode_image_with_svg_width(path, None, cancel)
+}
+
+/// Decode an image, rasterizing SVG at `svg_width` when provided. All pixel
+/// limits are enforced before allocation; animation/multi-page inputs are
+/// refused rather than silently reduced to one frame.
+pub fn decode_image_with_svg_width(
+    path: &Path,
+    svg_width: Option<u32>,
+    cancel: &AtomicBool,
+) -> Result<image::DynamicImage, AppError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AppError::new(AppErrorCode::Canceled, "canceled"));
+    }
+
+    if is_svg(path) {
+        return rasterize_svg(path, svg_width, cancel);
+    }
+
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(extension.as_str(), "avif") {
+        return Err(AppError::new(
+            AppErrorCode::InvalidInput,
+            "AVIF input is not supported: OmniTools bundles an AVIF encoder but no AV1 decoder. Convert AVIF to PNG elsewhere and retry.",
+        ));
+    }
+    if matches!(extension.as_str(), "heic" | "heif") {
+        return Err(AppError::new(
+            AppErrorCode::InvalidInput,
+            "HEIC/HEIF input is not supported: the decoder is LGPL-licensed and is not bundled. Export to JPEG or PNG and retry.",
+        ));
+    }
+
+    // Animation / multi-page rejection before any pixel decoding. Signature
+    // checks mean a mislabelled extension cannot bypass the guard.
+    if is_animated_webp(path)? {
         return Err(AppError::new(
             AppErrorCode::InvalidInput,
             "animated WebP is not supported",
         ));
     }
-    if path.extension().and_then(|e| e.to_str()) == Some("png") && is_animated_apng(path)? {
+    if is_animated_apng(path)? {
         return Err(AppError::new(
             AppErrorCode::InvalidInput,
             "animated APNG is not supported",
+        ));
+    }
+    if is_animated_gif(path)? {
+        return Err(AppError::new(
+            AppErrorCode::InvalidInput,
+            "animated GIF is not supported; this tool works on still images",
+        ));
+    }
+    if is_multipage_tiff(path)? {
+        return Err(AppError::new(
+            AppErrorCode::InvalidInput,
+            "multi-page TIFF is not supported; this tool works on single images",
         ));
     }
 
@@ -255,30 +524,28 @@ fn decode_image(path: &Path, cancel: &AtomicBool) -> Result<image::DynamicImage,
             .map_err(|e| {
                 AppError::new(
                     AppErrorCode::InvalidInput,
-                    format!(
-                        "cannot read as an image (only PNG, JPEG and WebP are accepted): {} ({e})",
-                        path.display()
-                    ),
+                    format!("cannot read as an image: {} ({e})", path.display()),
                 )
             })?;
         reader.into_dimensions().map_err(|e| {
             AppError::new(
                 AppErrorCode::InvalidInput,
-                format!(
-                    "cannot read as an image (only PNG, JPEG and WebP are accepted): {} ({e})",
-                    path.display()
-                ),
+                format!("cannot read as an image: {} ({e})", path.display()),
             )
         })?
     };
 
     // Validate dimensions before allocating.
-    if dimensions.0 > MAX_IMAGE_WIDTH || dimensions.1 > MAX_IMAGE_HEIGHT {
+    if dimensions.0 == 0
+        || dimensions.1 == 0
+        || dimensions.0 > MAX_IMAGE_WIDTH
+        || dimensions.1 > MAX_IMAGE_HEIGHT
+    {
         return Err(AppError::new(
             AppErrorCode::InvalidInput,
             format!(
-                "image dimensions {}x{} exceed the 10000x10000 limit",
-                dimensions.0, dimensions.1
+                "image dimensions {}x{} exceed the {}x{} limit",
+                dimensions.0, dimensions.1, MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT
             ),
         ));
     }
@@ -318,20 +585,14 @@ fn decode_image(path: &Path, cancel: &AtomicBool) -> Result<image::DynamicImage,
         .map_err(|e| {
             AppError::new(
                 AppErrorCode::InvalidInput,
-                format!(
-                    "cannot read as an image (only PNG, JPEG and WebP are accepted): {} ({e})",
-                    path.display()
-                ),
+                format!("cannot read as an image: {} ({e})", path.display()),
             )
         })?
         .decode()
         .map_err(|error| match error {
             image::ImageError::Decoding(_) | image::ImageError::Limits(_) => AppError::new(
                 AppErrorCode::InvalidInput,
-                format!(
-                    "cannot decode as an image (only PNG, JPEG and WebP are accepted): {}",
-                    path.display()
-                ),
+                format!("cannot decode as an image: {}", path.display()),
             ),
             other => AppError::from(other),
         })?;
@@ -373,7 +634,6 @@ fn flatten_to_rgb(img: image::DynamicImage) -> image::RgbImage {
 /// through the built-in decoder.
 fn apply_orientation(img: image::DynamicImage, format: ImageFormat) -> image::DynamicImage {
     match format {
-        ImageFormat::Png => img,
         ImageFormat::Jpeg | ImageFormat::WebP => {
             // `image` 0.25 applies EXIF orientation automatically on decode for
             // JPEG and WebP via the built-in decoders. Strip the orientation
@@ -382,6 +642,15 @@ fn apply_orientation(img: image::DynamicImage, format: ImageFormat) -> image::Dy
             // explicit strip is needed — the output is orientation-free pixels.
             img
         }
+        // Other formats either carry no orientation tag or are decoded with
+        // the orientation already applied by their format-specific decoder.
+        ImageFormat::Png
+        | ImageFormat::Gif
+        | ImageFormat::Tiff
+        | ImageFormat::Ico
+        | ImageFormat::Bmp
+        | ImageFormat::Avif
+        | ImageFormat::Svg => img,
     }
 }
 
@@ -411,7 +680,7 @@ fn maybe_resize(img: image::DynamicImage, resize: &Option<ResizeOpts>) -> image:
 
 /// Encode an image to the output format and write to a temp file, then publish
 /// via no-clobber (never replaces an existing destination).
-fn encode_and_publish(
+pub(crate) fn encode_and_publish(
     img: image::DynamicImage,
     format: ImageFormat,
     output_path: &Path,
@@ -420,6 +689,20 @@ fn encode_and_publish(
 ) -> Result<u64, AppError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(AppError::new(AppErrorCode::Canceled, "canceled"));
+    }
+
+    let (width, height) = img.dimensions();
+    if format == ImageFormat::Ico && (width > 256 || height > 256) {
+        return Err(AppError::new(
+            AppErrorCode::InvalidInput,
+            format!("ICO output is limited to 256x256 pixels (this image is {width}x{height})"),
+        ));
+    }
+    if !format.is_writable() {
+        return Err(AppError::new(
+            AppErrorCode::InvalidInput,
+            format!("{} output is not supported", format.wire_name()),
+        ));
     }
 
     let parent = output_path.parent().unwrap_or(Path::new(""));
@@ -433,8 +716,8 @@ fn encode_and_publish(
                 let encoder = image::codecs::png::PngEncoder::new(&mut *file);
                 encoder.write_image(
                     &img.to_rgba8(),
-                    img.width(),
-                    img.height(),
+                    width,
+                    height,
                     image::ColorType::Rgba8.into(),
                 )?;
                 file.sync_all()?;
@@ -452,12 +735,67 @@ fn encode_and_publish(
                 let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut *file);
                 encoder.write_image(
                     &img.to_rgba8(),
-                    img.width(),
-                    img.height(),
+                    width,
+                    height,
                     image::ColorType::Rgba8.into(),
                 )?;
                 file.sync_all()?;
             }
+            ImageFormat::Gif => {
+                let encoder = image::codecs::gif::GifEncoder::new(&mut *file);
+                encoder.write_image(
+                    &img.to_rgba8(),
+                    width,
+                    height,
+                    image::ColorType::Rgba8.into(),
+                )?;
+                file.sync_all()?;
+            }
+            ImageFormat::Tiff => {
+                let encoder = image::codecs::tiff::TiffEncoder::new(&mut *file);
+                encoder.write_image(
+                    &img.to_rgba8(),
+                    width,
+                    height,
+                    image::ColorType::Rgba8.into(),
+                )?;
+                file.sync_all()?;
+            }
+            ImageFormat::Ico => {
+                let encoder = image::codecs::ico::IcoEncoder::new(&mut *file);
+                encoder.write_image(
+                    &img.to_rgba8(),
+                    width,
+                    height,
+                    image::ColorType::Rgba8.into(),
+                )?;
+                file.sync_all()?;
+            }
+            ImageFormat::Bmp => {
+                let encoder = image::codecs::bmp::BmpEncoder::new(&mut *file);
+                encoder.write_image(
+                    &img.to_rgba8(),
+                    width,
+                    height,
+                    image::ColorType::Rgba8.into(),
+                )?;
+                file.sync_all()?;
+            }
+            ImageFormat::Avif => {
+                let encoder = image::codecs::avif::AvifEncoder::new_with_speed_quality(
+                    &mut *file,
+                    6,
+                    quality.unwrap_or(80),
+                );
+                encoder.write_image(
+                    &img.to_rgba8(),
+                    width,
+                    height,
+                    image::ColorType::Rgba8.into(),
+                )?;
+                file.sync_all()?;
+            }
+            ImageFormat::Svg => unreachable!("rejected above: SVG is input-only"),
         }
         let size = temp.as_file().metadata()?.len();
         Ok(size)
@@ -500,6 +838,7 @@ fn process_one(
     path: &Path,
     output_path: &Path,
     opts: &ConvertOpts,
+    svg_width: Option<u32>,
     cancel: &AtomicBool,
 ) -> ImageOutcome {
     if let Err(error) = validate_read_path(path) {
@@ -519,7 +858,7 @@ fn process_one(
         };
     }
 
-    let img = match decode_image(path, cancel) {
+    let img = match decode_image_with_svg_width(path, svg_width, cancel) {
         Ok(img) => img,
         Err(error) => {
             return ImageOutcome::Failed {
@@ -568,10 +907,34 @@ fn process_one(
 /// mid-stream become `Canceled` — completed/failed files keep their state.
 /// `cancel` and `hooks` are owned `Arc`s because worker threads outlive this
 /// call's stack.
+#[cfg_attr(not(test), allow(dead_code))] // test/back-compat wrapper; commands call the SVG-aware variant
 pub fn convert_batch(
     paths: &[PathBuf],
     output_dir: &Path,
     opts: &ConvertOpts,
+    concurrency_limit: usize,
+    cancel: Arc<AtomicBool>,
+    hooks: Arc<ImageHooks>,
+) -> Vec<ImageOutcome> {
+    convert_batch_with_svg_width(
+        paths,
+        output_dir,
+        opts,
+        None,
+        concurrency_limit,
+        cancel,
+        hooks,
+    )
+}
+
+/// Same batch as [`convert_batch`], with an explicit SVG raster width.
+/// Kept as a separate entry point so the existing converter contract (and its
+/// tests) stay unchanged; the command layer passes the user's choice here.
+pub fn convert_batch_with_svg_width(
+    paths: &[PathBuf],
+    output_dir: &Path,
+    opts: &ConvertOpts,
+    svg_width: Option<u32>,
     concurrency_limit: usize,
     cancel: Arc<AtomicBool>,
     hooks: Arc<ImageHooks>,
@@ -581,18 +944,13 @@ pub fn convert_batch(
     }
 
     let total = paths.len();
-    let worker_count = total.min(concurrency_limit.max(1));
 
     // Pre-allocate output names so multiple inputs with the same basename get
     // deterministic _1, _2, … suffixes. This runs before any workers start,
     // so workers never race over the same output path.
     let mut jobs: Vec<ImageJob> = Vec::with_capacity(total);
     let mut used_names: BTreeSet<String> = BTreeSet::new();
-    let ext = match opts.output_format {
-        ImageFormat::Png => "png",
-        ImageFormat::Jpeg => "jpg",
-        ImageFormat::WebP => "webp",
-    };
+    let ext = opts.output_format.extension();
     for path in paths {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("image");
         let mut output_name = format!("{stem}.{ext}");
@@ -612,6 +970,39 @@ pub fn convert_batch(
         });
     }
 
+    let opts = opts.clone();
+    run_image_jobs(
+        jobs,
+        move |path, output_path, cancel| {
+            process_one(path, output_path, &opts, svg_width, cancel)
+        },
+        concurrency_limit,
+        cancel,
+        hooks,
+    )
+}
+
+/// Runs pre-planned jobs on the bounded worker pool. Each worker reports one
+/// terminal outcome; per-file failures never abort the batch. `process` is
+/// shared across workers, so it must be `Sync`.
+pub fn run_image_jobs<F>(
+    jobs: Vec<ImageJob>,
+    process: F,
+    concurrency_limit: usize,
+    cancel: Arc<AtomicBool>,
+    hooks: Arc<ImageHooks>,
+) -> Vec<ImageOutcome>
+where
+    F: Fn(&Path, &Path, &AtomicBool) -> ImageOutcome + Send + Sync + 'static,
+{
+    if jobs.is_empty() {
+        return Vec::new();
+    }
+
+    let total = jobs.len();
+    let worker_count = total.min(concurrency_limit.max(1));
+    let process = Arc::new(process);
+
     let shared = Arc::new(ImageBatchShared {
         jobs,
         queue: Mutex::new((0..total).collect::<VecDeque<usize>>()),
@@ -623,7 +1014,7 @@ pub fn convert_batch(
             let shared = Arc::clone(&shared);
             let hooks = Arc::clone(&hooks);
             let cancel = Arc::clone(&cancel);
-            let opts = opts.clone();
+            let process = Arc::clone(&process);
             std::thread::spawn(move || {
                 loop {
                     let index = {
@@ -641,7 +1032,7 @@ pub fn convert_batch(
                         continue;
                     }
                     (hooks.on_started)(index, &job.path);
-                    let outcome = process_one(&job.path, &job.output_path, &opts, &cancel);
+                    let outcome = process(&job.path, &job.output_path, &cancel);
                     let slots = lock(&shared.slots);
                     shared.record(index, slots, &outcome, &hooks);
                 }
@@ -1580,6 +1971,149 @@ mod tests {
                     .map(|mut d| d.next().is_none())
                     .unwrap_or(false),
                 "no output file is published for a canceled file"
+            );
+        }
+
+        fn make_test_svg(dir: &Path, name: &str, width: u32, height: u32) -> PathBuf {
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><rect width=\"{width}\" height=\"{height}\" fill=\"#ff0000\"/></svg>"
+            );
+            temp_file(dir, name, svg.as_bytes())
+        }
+
+        fn make_still_gif(dir: &Path, name: &str) -> PathBuf {
+            let path = dir.join(name);
+            let file = File::create(&path).expect("create gif");
+            let mut encoder = gif::Encoder::new(file, 2, 2, &[0, 0, 0, 255, 255, 255])
+                .expect("gif encoder");
+            let frame = gif::Frame {
+                width: 2,
+                height: 2,
+                buffer: vec![0u8; 4].into(),
+                ..Default::default()
+            };
+            encoder.write_frame(&frame).expect("gif frame");
+            drop(encoder);
+            path
+        }
+
+        #[test]
+        fn svg_rasterizes_at_natural_and_requested_width() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let src = make_test_svg(dir.path(), "icon.svg", 100, 50);
+            let cancel = AtomicBool::new(false);
+
+            let natural = decode_image(&src, &cancel).expect("natural svg");
+            assert_eq!(natural.dimensions(), (100, 50));
+
+            let scaled =
+                decode_image_with_svg_width(&src, Some(20), &cancel).expect("scaled svg");
+            assert_eq!(scaled.dimensions(), (20, 10));
+            assert_eq!(scaled.to_rgba8().get_pixel(10, 5).0[0..3], [255, 0, 0]);
+        }
+
+        #[test]
+        fn gif_tiff_and_bmp_outputs_decode_round_trip() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let cancel = AtomicBool::new(false);
+            for (format, name) in [
+                (ImageFormat::Gif, "out.gif"),
+                (ImageFormat::Tiff, "out.tiff"),
+                (ImageFormat::Bmp, "out.bmp"),
+            ] {
+                let source = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+                    8,
+                    6,
+                    image::Rgba([0, 255, 0, 255]),
+                ));
+                let output = dir.path().join(name);
+                let size = encode_and_publish(source, format, &output, Some(85), &cancel)
+                    .unwrap_or_else(|error| panic!("encode {name}: {error:?}"));
+                assert!(size > 0, "{name} output is empty");
+                let decoded = image::ImageReader::open(&output)
+                    .expect("open output")
+                    .decode()
+                    .expect("decode output")
+                    .to_rgba8();
+                assert_eq!(decoded.dimensions(), (8, 6), "{name} dimensions");
+                assert_eq!(decoded.get_pixel(0, 0).0[0..3], [0, 255, 0], "{name} pixel");
+            }
+        }
+
+        #[test]
+        fn still_gif_decodes_but_animated_gif_is_rejected() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let cancel = AtomicBool::new(false);
+
+            let still = make_still_gif(dir.path(), "still.gif");
+            let decoded = decode_image(&still, &cancel).expect("still gif decodes");
+            assert_eq!(decoded.dimensions(), (2, 2));
+
+            let animated_path = dir.path().join("animated.gif");
+            {
+                let file = File::create(&animated_path).expect("create animated gif");
+                let mut encoder = gif::Encoder::new(file, 2, 2, &[0, 0, 0, 255, 255, 255])
+                    .expect("gif encoder");
+                for _ in 0..2 {
+                    let frame = gif::Frame {
+                        width: 2,
+                        height: 2,
+                        buffer: vec![0u8; 4].into(),
+                        ..Default::default()
+                    };
+                    encoder.write_frame(&frame).expect("gif frame");
+                }
+            }
+            let error = decode_image(&animated_path, &cancel).expect_err("animated gif");
+            assert!(
+                error.message.contains("animated GIF"),
+                "unexpected message: {}",
+                error.message
+            );
+        }
+
+        #[test]
+        fn avif_and_heic_inputs_fail_with_actionable_messages() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let cancel = AtomicBool::new(false);
+            let avif = temp_file(dir.path(), "photo.avif", b"not an avif bitstream");
+            let heic = temp_file(dir.path(), "photo.heic", b"not a heic bitstream");
+
+            let error = decode_image(&avif, &cancel).expect_err("avif input");
+            assert!(
+                error.message.contains("AVIF input is not supported"),
+                "unexpected message: {}",
+                error.message
+            );
+            let error = decode_image(&heic, &cancel).expect_err("heic input");
+            assert!(
+                error.message.contains("HEIC/HEIF input is not supported"),
+                "unexpected message: {}",
+                error.message
+            );
+        }
+
+        #[test]
+        fn avif_output_encodes_with_avif_brand() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let output = dir.path().join("out.avif");
+            let cancel = AtomicBool::new(false);
+            let source = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+                16,
+                16,
+                image::Rgba([200, 100, 50, 255]),
+            ));
+            let size = encode_and_publish(source, ImageFormat::Avif, &output, Some(70), &cancel)
+                .expect("encode avif");
+            assert!(size > 0);
+            let bytes = std::fs::read(&output).expect("read avif");
+            assert!(
+                bytes.windows(4).any(|window| window == b"ftyp"),
+                "AVIF has an ftyp box"
+            );
+            assert!(
+                bytes.windows(4).any(|window| window == b"avif"),
+                "AVIF brand is present"
             );
         }
     }

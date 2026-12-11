@@ -5,5 +5,6 @@
 pub mod docs;
 pub mod hash;
 pub mod image;
+pub mod imageex;
 pub mod pdf;
 pub mod rename;

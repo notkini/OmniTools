@@ -77,23 +77,73 @@ export async function pickDirectory(): Promise<string | null> {
  * mislabeled or wrong-type files can still be picked — the tool then reports
  * them honestly instead of the OS silently hiding them. */
 const IMAGE_FILTERS = [
-  { name: "Images (PNG · JPEG · WebP)", extensions: ["png", "jpg", "jpeg", "webp"] },
+  {
+    name: "Images (PNG · JPEG · WebP · GIF · TIFF · BMP · ICO · AVIF · SVG)",
+    extensions: [
+      "png",
+      "jpg",
+      "jpeg",
+      "webp",
+      "gif",
+      "tif",
+      "tiff",
+      "bmp",
+      "ico",
+      "avif",
+      "svg",
+      "heic",
+      "heif",
+    ],
+  },
   { name: "All files", extensions: ["*"] },
 ];
 
 /**
- * Native multi-image selection for conversions. Returns absolute paths, or
+ * Native multi-image selection for image tools. Returns absolute paths, or
  * null when the dialog was dismissed.
  */
 export async function pickImageFiles(): Promise<string[] | null> {
   const selection = await open({
     multiple: true,
-    title: "Choose images to convert",
+    title: "Choose images",
     filters: IMAGE_FILTERS,
   });
   if (selection === null) return null;
   return Array.isArray(selection) ? selection : [selection];
 }
+
+/** Text/Base64 selection for the Base64 decoder. */
+const BASE64_FILTERS = [
+  { name: "Base64 text", extensions: ["txt", "base64", "b64"] },
+  { name: "All files", extensions: ["*"] },
+];
+
+/** Native multi-file selection for Base64 decoding. */
+export async function pickBase64Files(): Promise<string[] | null> {
+  const selection = await open({
+    multiple: true,
+    title: "Choose Base64 text files",
+    filters: BASE64_FILTERS,
+  });
+  if (selection === null) return null;
+  return Array.isArray(selection) ? selection : [selection];
+}
+
+/** Friendly save-filter names for staged outputs (falls back to `All files`). */
+const IMAGE_SAVE_FILTER_NAMES: Record<string, string> = {
+  png: "PNG image",
+  jpg: "JPEG image",
+  jpeg: "JPEG image",
+  webp: "WebP image",
+  gif: "GIF image",
+  tif: "TIFF image",
+  tiff: "TIFF image",
+  ico: "ICO icon",
+  bmp: "BMP image",
+  avif: "AVIF image",
+  svg: "SVG image",
+  txt: "Text file",
+};
 
 /**
  * Native save dialog for a single converted image. `defaultName` is the
@@ -104,13 +154,14 @@ export async function pickImageDestination(defaultName: string): Promise<string 
   const extension = defaultName.includes(".")
     ? defaultName.slice(defaultName.lastIndexOf(".") + 1).toLowerCase()
     : "";
+  const filterName = IMAGE_SAVE_FILTER_NAMES[extension] ?? `${extension.toUpperCase()} file`;
   return save({
-    title: "Save converted image…",
+    title: "Save output…",
     defaultPath: defaultName,
     filters:
       extension !== ""
         ? [
-            { name: `${extension.toUpperCase()} image`, extensions: [extension] },
+            { name: filterName, extensions: [extension] },
             { name: "All files", extensions: ["*"] },
           ]
         : [{ name: "All files", extensions: ["*"] }],
