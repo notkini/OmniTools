@@ -19,6 +19,7 @@
 //!   module never OCRs silently.
 
 use crate::error::{AppError, AppErrorCode};
+use crate::processing::exec::{hidden_command, run_command};
 use crate::processing::pdfops::load_document;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -26,10 +27,9 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Input formats for Office → PDF. Kept in one place; the backend is the
 /// authoritative validator even though the dialog also filters by extension.
@@ -275,11 +275,17 @@ impl ConversionInvoker for SofOfficeEngine {
         profile_dir: &Path,
         cancel: &AtomicBool,
     ) -> Result<(), AppError> {
-        let mut command = engine_command(&self.path);
+        let mut command = hidden_command(&self.path);
         for arg in conversion_args(input, output_dir, target, profile_dir) {
             command.arg(arg);
         }
-        let result = run_command(command, CONVERSION_TIMEOUT, Some(cancel), None)?;
+        let result = run_command(
+            "LibreOffice",
+            command,
+            CONVERSION_TIMEOUT,
+            Some(cancel),
+            None,
+        )?;
         if !result.status.success() {
             return Err(AppError::new(
                 AppErrorCode::Io,
@@ -340,23 +346,6 @@ fn user_installation_url(profile_dir: &Path) -> String {
         format!("file://{text}")
     }
 }
-
-fn engine_command(program: &Path) -> Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut command = Command::new(program);
-        // CREATE_NO_WINDOW: headless conversion must never flash a console.
-        command.creation_flags(0x0800_0000);
-        command
-    }
-    #[cfg(not(windows))]
-    {
-        Command::new(program)
-    }
-}
-
-// ---------- discovery ----------
 
 fn engine_candidates() -> Result<Vec<PathBuf>, AppError> {
     if let Some(raw) = std::env::var_os("OMNITOOLS_SOFFICE_PATH") {
@@ -443,12 +432,18 @@ fn probe_engine(path: &Path) -> Result<String, AppError> {
     std::fs::create_dir_all(&profile)
         .map_err(|error| AppError::from_io_with_path(&error, &profile))?;
 
-    let mut command = engine_command(path);
+    let mut command = hidden_command(path);
     command.arg("--version").arg(format!(
         "-env:UserInstallation={}",
         user_installation_url(&profile)
     ));
-    let result = run_command(command, VERSION_TIMEOUT, None, Some(probe_dir.path()))?;
+    let result = run_command(
+        "LibreOffice",
+        command,
+        VERSION_TIMEOUT,
+        None,
+        Some(probe_dir.path()),
+    )?;
 
     if !result.status.success() {
         return Err(AppError::new(
@@ -470,108 +465,6 @@ fn probe_engine(path: &Path) -> Result<String, AppError> {
         .or_else(|| lines.first().map(|line| (*line).to_string()))
         .unwrap_or_else(|| String::from("LibreOffice (version output unavailable)"));
     Ok(version)
-}
-
-// ---------- process execution (timeout + cancellation) ----------
-
-struct ProcessResult {
-    status: std::process::ExitStatus,
-    stdout: String,
-    stderr: String,
-}
-
-/// Spawns and polls a process so cancellation and timeouts are real:
-/// a stuck engine is killed, never waited on forever. Output is captured to
-/// files (not pipes) to avoid pipe-buffer deadlocks from child processes that
-/// inherit handles.
-fn run_command(
-    mut command: Command,
-    timeout: Duration,
-    cancel: Option<&AtomicBool>,
-    capture_dir: Option<&Path>,
-) -> Result<ProcessResult, AppError> {
-    let program = command.get_program().to_string_lossy().into_owned();
-
-    let capture = match capture_dir {
-        Some(dir) => {
-            let stdout_path = dir.join("stdout.log");
-            let stderr_path = dir.join("stderr.log");
-            let stdout = File::create(&stdout_path)
-                .map_err(|error| AppError::from_io_with_path(&error, &stdout_path))?;
-            let stderr = File::create(&stderr_path)
-                .map_err(|error| AppError::from_io_with_path(&error, &stderr_path))?;
-            command
-                .stdout(Stdio::from(stdout))
-                .stderr(Stdio::from(stderr));
-            Some((stdout_path, stderr_path))
-        }
-        None => {
-            command.stdout(Stdio::null()).stderr(Stdio::null());
-            None
-        }
-    };
-
-    let mut child = command.spawn().map_err(|error| {
-        let mapped = AppError::from_io_with_path(&error, Path::new(&program));
-        AppError::new(
-            mapped.code,
-            format!("could not start LibreOffice at {program}: {error}"),
-        )
-    })?;
-
-    let started = Instant::now();
-    loop {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(AppError::new(AppErrorCode::Canceled, "canceled"));
-        }
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {}
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(AppError::new(
-                    AppErrorCode::Io,
-                    format!("could not wait for LibreOffice at {program}: {error}"),
-                ));
-            }
-        }
-        if started.elapsed() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(AppError::new(
-                AppErrorCode::Io,
-                format!(
-                    "LibreOffice did not finish within {} seconds — the file may be too large \
-                     or the engine may be stuck",
-                    timeout.as_secs()
-                ),
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-
-    let status = child.wait().map_err(|error| {
-        AppError::new(
-            AppErrorCode::Io,
-            format!("could not collect LibreOffice's exit status: {error}"),
-        )
-    })?;
-
-    let (stdout, stderr) = match capture {
-        Some((stdout_path, stderr_path)) => (
-            std::fs::read_to_string(stdout_path).unwrap_or_default(),
-            std::fs::read_to_string(stderr_path).unwrap_or_default(),
-        ),
-        None => (String::new(), String::new()),
-    };
-    Ok(ProcessResult {
-        status,
-        stdout,
-        stderr,
-    })
 }
 
 // ---------- batch runner ----------

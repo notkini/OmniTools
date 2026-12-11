@@ -304,8 +304,8 @@ fn is_animated_gif(path: &Path) -> Result<bool, AppError> {
 fn is_multipage_tiff(path: &Path) -> Result<bool, AppError> {
     let header = read_header(path, 4)?;
     let is_tiff = header.len() == 4
-        && ((&header[0..2] == b"II" && &header[2..4] == [0x2A, 0x00])
-            || (&header[0..2] == b"MM" && &header[2..4] == [0x00, 0x2A]));
+        && ((&header[0..2] == b"II" && header[2..4] == [0x2A, 0x00])
+            || (&header[0..2] == b"MM" && header[2..4] == [0x00, 0x2A]));
     if !is_tiff {
         return Ok(false);
     }
@@ -378,9 +378,10 @@ fn rasterize_svg(
         ));
     }
 
-    let target_width = f64::from(requested_width.filter(|w| *w > 0).unwrap_or_else(|| {
-        f64::from(natural_width).clamp(1.0, f64::from(MAX_IMAGE_WIDTH)) as u32
-    }));
+    let target_width =
+        f64::from(requested_width.filter(|w| *w > 0).unwrap_or_else(|| {
+            f64::from(natural_width).clamp(1.0, f64::from(MAX_IMAGE_WIDTH)) as u32
+        }));
     let mut scale = target_width / f64::from(natural_width);
     // Always fit both axes, so a very tall/wide SVG cannot exceed the limits.
     scale = scale.min(f64::from(MAX_IMAGE_WIDTH) / f64::from(natural_width));
@@ -422,7 +423,7 @@ fn rasterize_svg(
 
     let mut data = pixmap.take();
     // tiny-skia stores premultiplied alpha; `image` expects straight alpha.
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         let alpha = pixel[3];
         if alpha == 0 {
             pixel[0] = 0;
@@ -439,7 +440,10 @@ fn rasterize_svg(
     let rgba = image::RgbaImage::from_raw(width, height, data).ok_or_else(|| {
         AppError::new(
             AppErrorCode::Io,
-            format!("SVG rasterization produced an invalid buffer: {}", path.display()),
+            format!(
+                "SVG rasterization produced an invalid buffer: {}",
+                path.display()
+            ),
         )
     })?;
     Ok(image::DynamicImage::ImageRgba8(rgba))
@@ -973,9 +977,7 @@ pub fn convert_batch_with_svg_width(
     let opts = opts.clone();
     run_image_jobs(
         jobs,
-        move |path, output_path, cancel| {
-            process_one(path, output_path, &opts, svg_width, cancel)
-        },
+        move |path, output_path, cancel| process_one(path, output_path, &opts, svg_width, cancel),
         concurrency_limit,
         cancel,
         hooks,
@@ -1984,8 +1986,8 @@ mod tests {
         fn make_still_gif(dir: &Path, name: &str) -> PathBuf {
             let path = dir.join(name);
             let file = File::create(&path).expect("create gif");
-            let mut encoder = gif::Encoder::new(file, 2, 2, &[0, 0, 0, 255, 255, 255])
-                .expect("gif encoder");
+            let mut encoder =
+                gif::Encoder::new(file, 2, 2, &[0, 0, 0, 255, 255, 255]).expect("gif encoder");
             let frame = gif::Frame {
                 width: 2,
                 height: 2,
@@ -2006,8 +2008,7 @@ mod tests {
             let natural = decode_image(&src, &cancel).expect("natural svg");
             assert_eq!(natural.dimensions(), (100, 50));
 
-            let scaled =
-                decode_image_with_svg_width(&src, Some(20), &cancel).expect("scaled svg");
+            let scaled = decode_image_with_svg_width(&src, Some(20), &cancel).expect("scaled svg");
             assert_eq!(scaled.dimensions(), (20, 10));
             assert_eq!(scaled.to_rgba8().get_pixel(10, 5).0[0..3], [255, 0, 0]);
         }
@@ -2052,8 +2053,8 @@ mod tests {
             let animated_path = dir.path().join("animated.gif");
             {
                 let file = File::create(&animated_path).expect("create animated gif");
-                let mut encoder = gif::Encoder::new(file, 2, 2, &[0, 0, 0, 255, 255, 255])
-                    .expect("gif encoder");
+                let mut encoder =
+                    gif::Encoder::new(file, 2, 2, &[0, 0, 0, 255, 255, 255]).expect("gif encoder");
                 for _ in 0..2 {
                     let frame = gif::Frame {
                         width: 2,

@@ -170,6 +170,150 @@ export async function pickImageDestination(defaultName: string): Promise<string 
 
 /** `All files` stays selectable so mislabeled files can still be picked —
  * the tool reports them honestly instead of the OS hiding them. */
+const AUDIO_FILTERS = [
+  {
+    name: "Audio files (MP3 · WAV · OGG · FLAC · M4A · AAC · WMA · AIFF)",
+    extensions: [
+      "mp3",
+      "wav",
+      "ogg",
+      "oga",
+      "opus",
+      "flac",
+      "m4a",
+      "m4b",
+      "aac",
+      "wma",
+      "aiff",
+      "aif",
+      "alac",
+      "mp2",
+      "ac3",
+      "amr",
+    ],
+  },
+  { name: "All files", extensions: ["*"] },
+];
+
+/** Native multi-audio selection for the M10 audio tools. Returns absolute
+ * paths, or null when the dialog was dismissed. */
+export async function pickAudioFiles(): Promise<string[] | null> {
+  const selection = await open({
+    multiple: true,
+    title: "Choose audio files",
+    filters: AUDIO_FILTERS,
+  });
+  if (selection === null) return null;
+  return Array.isArray(selection) ? selection : [selection];
+}
+
+const VIDEO_FILTERS = [
+  {
+    name: "Videos (MP4 · MKV · MOV · AVI · WebM · FLV · WMV · TS · 3GP)",
+    extensions: [
+      "mp4",
+      "mkv",
+      "mov",
+      "avi",
+      "webm",
+      "flv",
+      "wmv",
+      "m4v",
+      "ts",
+      "mts",
+      "m2ts",
+      "3gp",
+      "ogv",
+    ],
+  },
+  { name: "All files", extensions: ["*"] },
+];
+
+/** Native multi-video selection for audio extraction. */
+export async function pickVideoFiles(): Promise<string[] | null> {
+  const selection = await open({
+    multiple: true,
+    title: "Choose videos",
+    filters: VIDEO_FILTERS,
+  });
+  if (selection === null) return null;
+  return Array.isArray(selection) ? selection : [selection];
+}
+
+/** Friendly save-filter names for audio outputs. */
+const AUDIO_SAVE_FILTER_NAMES: Record<string, string> = {
+  mp3: "MP3 audio",
+  wav: "WAV audio",
+  ogg: "Ogg audio",
+  opus: "Opus audio",
+  flac: "FLAC audio",
+  m4a: "M4A audio",
+  m4b: "M4B audio",
+  aac: "AAC audio",
+  wma: "WMA audio",
+  aiff: "AIFF audio",
+  aif: "AIFF audio",
+};
+
+/**
+ * Native save dialog for a single audio output. `defaultName` is the staged
+ * output name, so the suggested file name matches what was produced.
+ * Null = dismissed.
+ */
+export async function pickAudioDestination(defaultName: string): Promise<string | null> {
+  const extension = defaultName.includes(".")
+    ? defaultName.slice(defaultName.lastIndexOf(".") + 1).toLowerCase()
+    : "";
+  const filterName = AUDIO_SAVE_FILTER_NAMES[extension] ?? `${extension.toUpperCase()} audio`;
+  return save({
+    title: "Save audio…",
+    defaultPath: defaultName,
+    filters:
+      extension !== ""
+        ? [
+            { name: filterName, extensions: [extension] },
+            { name: "All files", extensions: ["*"] },
+          ]
+        : [{ name: "All files", extensions: ["*"] }],
+  });
+}
+
+/** Friendly save-filter names for video outputs. */
+const VIDEO_SAVE_FILTER_NAMES: Record<string, string> = {
+  mp4: "MP4 video",
+  mkv: "MKV video",
+  mov: "MOV video",
+  webm: "WebM video",
+  avi: "AVI video",
+  gif: "Animated GIF",
+};
+
+/**
+ * Native save dialog for a single video output (including GIF). `defaultName`
+ * is the staged output name, so the suggested file name matches what was
+ * produced. Null = dismissed.
+ */
+export async function pickVideoDestination(defaultName: string): Promise<string | null> {
+  const extension = defaultName.includes(".")
+    ? defaultName.slice(defaultName.lastIndexOf(".") + 1).toLowerCase()
+    : "";
+  const filterName =
+    VIDEO_SAVE_FILTER_NAMES[extension] ?? `${extension.toUpperCase()} file`;
+  return save({
+    title: "Save video…",
+    defaultPath: defaultName,
+    filters:
+      extension !== ""
+        ? [
+            { name: filterName, extensions: [extension] },
+            { name: "All files", extensions: ["*"] },
+          ]
+        : [{ name: "All files", extensions: ["*"] }],
+  });
+}
+
+/** `All files` stays selectable so mislabeled files can still be picked —
+ * the tool reports them honestly instead of the OS hiding them. */
 const PDF_FILTERS = [
   { name: "PDF documents", extensions: ["pdf"] },
   { name: "All files", extensions: ["*"] },

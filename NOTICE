@@ -20,6 +20,25 @@ Notable transitive dependencies (indicative, to be audited):
 - Tauri runtime and plugins (MIT / Apache-2.0)
 - serde / serde_json (MIT / Apache-2.0)
 
+Image tooling dependencies added in Milestone 9
+-----------------------------------------------
+All linked Rust crates are Apache-2.0-compatible; no GPL/LGPL code is
+bundled or linked:
+- image 0.25 (MIT OR Apache-2.0) — PNG/JPEG/WebP/GIF/TIFF/ICO/BMP/AVIF codecs
+- resvg 0.51 / usvg 0.51 (Apache-2.0 OR MIT) — SVG rasterization
+- tiny-skia 0.12 / tiny-skia-path 0.12 (BSD-3-Clause) — raster backend
+- kamadak-exif 0.6 (BSD-2-Clause) — EXIF reading
+- imageproc 0.27 (MIT) and ab_glyph 0.2 (Apache-2.0) — text watermarking
+- ico 0.6 (MIT) — multi-size favicon ICO writer
+- base64 0.23 (MIT OR Apache-2.0) — Base64 data-URI conversion
+- png 0.18 (MIT OR Apache-2.0) — pure-Rust PNG re-encoding
+- gif 0.14 (MIT OR Apache-2.0) and tiff 0.11 (MIT) — animation/multi-page guards
+
+AVIF encoding uses the encoder bundled by the `image` crate. No AV1 decoder
+(dav1d/mp4parse) and no HEIC/HEIF decoder (libheif, LGPL-3.0) are bundled;
+those inputs are rejected with an explicit per-file message instead of
+silently producing corrupt output.
+
 External executable used at runtime — not distributed
 -----------------------------------------------------
 
@@ -35,3 +54,21 @@ LibreOffice (MPL-2.0)
 - Users who do not install LibreOffice keep the rest of OmniTools fully
   functional; the Office conversion tools show an honest "engine not found"
   message and never fake a conversion.
+
+FFmpeg and ffprobe (LGPL/GPL builds, depending on the installed binary)
+- OmniTools does not bundle, download, link, or redistribute FFmpeg or
+  ffprobe binaries. Audio conversion, compression, trimming, metadata
+  writing, and audio extraction (Milestone 10), plus video conversion,
+  compression, trimming, GIF creation, frame extraction, and metadata
+  reading (Milestone 11) detect an FFmpeg installation already present on
+  the user's machine (or supplied explicitly through
+  `OMNITOOLS_FFMPEG_PATH`) and invoke both executables as separate processes.
+- FFmpeg builds vary in licence: LGPL builds avoid GPL-only components, while
+  some distributions ship GPL builds with additional codecs. Because the
+  executable is never distributed with OmniTools, the user's installed build
+  and its licence remain their own; OmniTools only calls it.
+- Users who do not install FFmpeg keep the rest of OmniTools fully
+  functional; audio and video tools show an honest "FFmpeg not found" banner
+  with install guidance and never fake processing results.
+- Any future bundling or download-on-demand of FFmpeg remains deferred and
+  would require explicit licence review and approval.

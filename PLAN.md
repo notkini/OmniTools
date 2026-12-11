@@ -1,7 +1,7 @@
 # OmniTools Desktop — Implementation Plan
 
 > **Project name:** OmniTools Desktop
-> **Status:** Planned, not yet implemented
+> **Status:** In progress — implemented milestone by milestone; see the Progress Tracker
 > **Purpose:** The canonical implementation roadmap for the project
 > **Rule:** Complete and verify milestones individually before moving to the next.
 
@@ -21,9 +21,9 @@ Free, open-source, offline-first desktop application for Windows and Linux. Buil
 | 6 | PDF Essentials (PDF Merge, Split, Extract, Rotate, Reorder, PDF↔Images) | **In progress — implemented and verified at code level (2026-11-06)**: `lopdf 0.47.0` engine added to `processing/pdfops.rs` (`pdf_batch` worker pool + `merge_pdfs` + range/order parsing, fixture PDFs generated in tests via lopdf, 26 Rust tests); `commands/pdf.rs` (`pdf_info`, `pdf_batch_files`, `pdf_cancel`, `pdf_merge`) registered in the shared staging/save flow (`save_converted`/`save_all_converted`/`discard_staged` reused; `job_cancels` made `pub(crate)`); frontend `pdf-essentials` tool in new "Documents" category (registry + `FileQueue` multi-output save buttons + queue-store `PdfOutcome` row passthrough). Verified: cargo test 155/155, clippy `-D warnings` clean, `cargo fmt --check` clean, npm test 121/121, `npm run build` clean. PDF↔Images remains gated on the pdfium evaluation (Section 6.4) — not implemented; pdfium binary licence/size still unconfirmed. UI interaction walkthrough pending user pass. |
 | 7 | Advanced PDF Tools | **In progress — implemented and verified at code level (2026-11-09)**: all nine tools shipped on `lopdf 0.47.0` (`processing/pdfops.rs` — `Metadata`, `Convert` (Text/HTML, native text only, never OCR), `Protect` (AES-256 V5/R6 per the upstream `encrypt.rs` recipe; empty owner password falls back to user password), `Unlock` (password-supplied only, no cracking), `PageNumbers`, `Watermark` (text/image, visual positions with `/Rotate` compensation, shared indirect resources), `Compress` (structural only, real sizes incl. honest no-gain), `Repair` (experimental, copy-first)) + `pdf_read_metadata` command (encrypted flag surfaced, not an error). Frontend `src/features/tools/pdf-advanced/` ("PDF Advanced", Documents) on `ToolWorkspace`/queue store/shared save flow; new `pickDocumentDestination`/`pickImageStamp` wrappers. Passwords never logged/echoed/persisted. Verified: cargo test 182/182 lib, clippy/fmt clean, npm test 144/144, `npm run build` clean. pdfium evaluation (Section 6.4) still pending — not triggered (no render-based feature shipped); UI interaction walkthrough pending user pass. |
 | 8 | Office and Document Conversion | **In progress — implemented and verified at code level (2026-12-10)**: two direction-grouped tools (`office-to-pdf`, `pdf-to-word`) on `processing/docconv.rs` + `commands/docs.rs`. Runtime-detected system LibreOffice (no bundle, no Cargo dependency): `OMNITOOLS_SOFFICE_PATH` override, PATH scan, standard install dirs, `--version` probe. Sequential batch (LibreOffice profile locking), per-job isolated profile + copied input, 180 s timeout and process kill on cancel, collision-safe output stems, output validation (PDF page count via `lopdf`, DOCX `PK` archive signature). PDF→Word refuses scanned/image-only PDFs with OCR guidance and never OCRs silently; layout is labelled best-effort. Frontend `src/features/tools/docs-convert/` registers both tools on `ToolWorkspace`, the queue store, and the shared save flow, with a real engine-status banner. Verified: cargo test 197/197, clippy `-D warnings` clean, `cargo fmt --check` clean, npm test 150/150, `npm run build` clean. **LibreOffice is not installed on the dev machine, so real end-to-end conversion is still unverified** — the Rust matrix uses an injectable fake engine. Bundling remains deferred; licence review recorded in `NOTICE`. |
-| 9 | Advanced Image Tools | **Planned** — not implemented. |
-| 10 | Audio Tools | **Planned** — not implemented. |
-| 11 | Video Tools | **Planned** — not implemented. |
+| 9 | Advanced Image Tools | **In progress — implemented and verified at code level (2026-12-11)**: seven tool groups shipped — Image Converter+ (PNG/JPEG/WebP/GIF/TIFF/ICO/BMP/AVIF output, SVG input), Image Compress, Crop, Watermark, Metadata Inspector, Favicon Generator, Base64 Conversion — on `processing/imaging.rs` + new `processing/imageops.rs` and `commands/imageex.rs`. Shared `ImageBatchTool` reuses `ToolWorkspace`, the queue store, staging, and the existing save/save-all/discard flow. Metadata strip is byte-level (JPEG/PNG/WebP; pixels + ICC preserved); animated/multi-page inputs are rejected before decode. Deviations recorded below: `oxipng` replaced by pure-Rust PNG re-encoding (MSVC libdeflate build friction); HEIC decode not bundled (libheif LGPL-3.0); AVIF decode not bundled (no dav1d/mp4parse), AVIF encode works; SVG is input-only. Licence audit: all new crates MIT/Apache-2.0/BSD-3/BSD-2 (resvg/usvg Apache-2.0 OR MIT, tiny-skia BSD-3-Clause). Verified: cargo test 222/222, clippy `-D warnings` clean, `cargo fmt --check` clean, npm test 174/174, `npm run build` clean. UI interaction walkthrough pending user pass. |
+| 10 | Audio Tools | **In progress — implemented and verified at code level (2026-12-11)**: five tools shipped (Audio Converter, Audio Compress, Audio Trim, Audio Metadata, Audio Extraction) on `processing/audio.rs` + `commands/audio.rs`, driven by a **runtime-detected system FFmpeg + ffprobe** (no bundle, no download, no Cargo dependency): `OMNITOOLS_FFMPEG_PATH` override, PATH scan, standard install dirs, `-version` probe. Shared `processing/exec.rs` provides timeout + real process-kill cancellation (also reused by M8). Outputs stage through the shared save flow; metadata values are read via ffprobe JSON and written with `-c copy`; extract maps `0:a:0` from videos. Missing FFmpeg = honest banner, disabled action, per-file errors. Verified on a machine with FFmpeg 9.0.1: `cargo test --lib` 245/245 (23 audio tests incl. real WAV→FLAC, trim, tag round-trip and MP4→WAV extraction), clippy `-D warnings` clean, `cargo fmt --check` clean, `npm test` 200/200, `npm run build` clean. UI interaction walkthrough pending user pass. |
+| 11 | Video Tools | **In progress — implemented and verified at code level (2026-12-11)**: six tools shipped (Video Converter, Video Compress, Video Trim, Video to GIF, Frame Extraction, Video Metadata) on `processing/video.rs` + `commands/video.rs`, driven by the same **runtime-detected system FFmpeg + ffprobe** as M10 (no bundle, no download, no Cargo dependency; shared discovery/probe extracted to `processing/ffmpeg.rs`). MP4/MKV/MOV (H.264+AAC), WebM (VP9+Opus), AVI (MPEG-4+MP3); quality CRF/q presets; resolution caps never upscale. Trim preserves the source family, compress always outputs MP4, GIF uses palettegen/paletteuse, frames support intervals or exact ascending timestamps and save as a uniquely named folder via `video_save_frames`. Audio Extraction is shared with M10 and not duplicated. Missing FFmpeg = honest banner, disabled action, per-file errors. Verified on a machine with FFmpeg 9.0.1: `cargo test --lib` 285/285 (40 video-focused tests incl. real-FFmpeg convert/compress/trim/GIF/frames/metadata E2E and frame-save tests), clippy `-D warnings` clean, `cargo fmt --check` clean, `npm test` 212/212, `npm run build` clean. UI interaction walkthrough pending user pass. |
 | 12 | Developer and Data Converters | **Planned** — not implemented. |
 | 13 | Archive Tools | **Planned** — not implemented. |
 | 14 | File and Folder Utilities | **Planned** — not implemented. |
@@ -135,7 +135,7 @@ Key rules:
 - **Every Rust command is a thin shell** over pure functions in `processing/` that take paths/bytes and return result types. Pure functions carry the unit tests.
 - **Long-running work emits progress events** (per file + per batch) so the UI queue can render real, honest progress.
 - **One batch queue model shared by all tools** — this is the UX differentiator (Section 7) and avoids each tool reinventing job state.
-- **External engines (LibreOffice, pdfium, Tesseract, FFmpeg) are opt-in feature packs, not core dependencies** — see Section 6.4. The core installer stays small and fully offline.
+- **External engines (LibreOffice, pdfium, Tesseract, FFmpeg) are never core dependencies** — LibreOffice and FFmpeg are detected as system installs, while heavyweight model/codec packs stay opt-in with consent. See Section 6.4. The core installer stays small and fully offline.
 
 ### 2.3 Tauri capabilities (permissions) — safe by default
 
@@ -392,7 +392,7 @@ Our code: **Apache-2.0**, subject to dependency compatibility (Apache-2.0 is com
 | **LibreOffice headless** | Office↔PDF conversion (M8) | MPL-2.0 | **Detected system install (M8, code-level 2026-12-10).** Never bundled and never linked: discovery checks `OMNITOOLS_SOFFICE_PATH`, `PATH`, then standard install dirs, with a `--version` probe. Licence review recorded in `NOTICE`; MPL-2.0 is outside the preferred permissive set, so any future bundling still requires explicit approval. |
 | **PDFium** (`pdfium-render`) | Advanced PDF render/extract/compress (M6/M7) | Apache-2.0 | Sanctioned heavyweight; +4–5 MB binary, vendored per-platform. Evaluation gate before M6 render features (PDF→JPG/PNG, Images→PDF). |
 | **Tesseract** | OCR (M17) | Apache-2.0 + traineddata language-model downloads | Opt-in feature pack with explicit user consent; models downloaded on demand; never in core or MVP. |
-| **FFmpeg** | Audio/video processing (M10/M11) | LGPL/GPL builds | External executable (~100 MB); provenance and licence audit required; opt-in feature pack; download-on-demand vs bundled deferred. Core installer stays small. |
+| **FFmpeg** | Audio/video processing (M10/M11) | LGPL/GPL builds | **System install detected at runtime (M10, code-level 2026-12-11).** Never bundled, downloaded, or linked: discovery checks `OMNITOOLS_FFMPEG_PATH`, `PATH`, then standard install dirs, probing both `ffmpeg` and `ffprobe` with `-version`. Missing engine = honest banner + disabled action, never a fake result. Licence review recorded in `NOTICE`. Core installer stays small; M11 inherits the same model. |
 | **Archive libs** (`zip`, `tar`, `flate2`, `sevenz-rust`) | Archive tools (M13) | MIT / Apache-2.0 (pure Rust preferred) | Pure-Rust crates first; 7-Zip external binary possible subject to audit. **RAR/unRAR: licence is not OSI-approved — do not integrate.** Additional formats subject to licence review. |
 
 ### Tooling and enforcement
@@ -428,7 +428,7 @@ Explicitly *avoided* differentiation: fake progress bars, cloud-sync upsell, acc
 
 - **Document tools:** more PDF ops (reorder pages, rotate, extract text/images via `pdfium-render`), plain-text/CSV utilities. DOCX/ODF processing in pure Rust is weak — flag as needing careful dependency selection.
 - **Advanced image operations:** crop, watermarking, format additions (AVIF via `ravif`), metadata inspector.
-- **Audio/video:** requires **FFmpeg** (external executable, ~100 MB, LGPL/GPL provenance must be carefully chosen — LGPL build recommended). Large dependency; optional download-on-demand or bundled variant decision deferred.
+- **Audio/video:** **FFmpeg** (external executable). M10 uses a runtime-detected **system installation** (no bundle, no download, no Cargo dependency) and M11 inherits the same model; any future bundling/download-on-demand remains deferred and would need explicit licence review.
 - **Archive utilities:** zip via pure Rust (`zip` crate) first; 7z/rar need external tools or encumbered libraries — **unrar's licence is not OSI-approved; avoid**; treat 7-Zip integration as an external-binary decision.
 - **OCR (optional advanced feature):** Tesseract (Apache-2.0) + language model downloads, or onnxruntime + model downloads — an explicit opt-in "feature pack" with consent; never in MVP.
 - **Third-party tool manifests:** local, opt-in extensibility after the built-in contract is proven.
@@ -608,9 +608,11 @@ Order: Image Converter → Batch Rename → PDF Merge → (optionally) PDF Split
 
 ---
 
-### Milestone 9 — Advanced Image Tools (planned)
+### Milestone 9 — Advanced Image Tools (implemented)
 
 **Goal:** Expand image format support and image-specific operations beyond the M5 converter.
+
+**Status: In progress — implemented and verified at code level (2026-12-11), UI walkthrough pending user confirmation.** All seven tool groups are built on `processing/imaging.rs` + `processing/imageops.rs`: Image Converter+ (PNG/JPEG/WebP/GIF/TIFF/ICO/BMP/AVIF output, SVG input), Image Compress, Crop, Watermark, Metadata Inspector, Favicon Generator, and Base64 Conversion. The converter keeps its original page; the six new tools share `ImageBatchTool`, `ToolWorkspace`, the queue store, staging, and the existing save/save-all/discard flow. New commands are `imageex_batch_files`, `image_metadata`, and `imageex_crop_preview`; no new save commands or Tauri capabilities were added.
 
 **Tools (grouped):**
 
@@ -624,63 +626,101 @@ Order: Image Converter → Batch Rename → PDF Merge → (optionally) PDF Split
 
 **Technical notes:** Base `image` crate covers PNG/JPEG/GIF/BMP/TIFF decode; WebP encode is lossless-only currently (lossy needs `libwebp-sys` C build, BSD-3); AVIF via `ravif` (C lib — licence check); HEIC via `libheif` (C — licence check). Audit each codec crate/sys dep before adding; prefer pure-Rust where adequate. Metadata strip default-on, keep opt-in (carry M5 privacy rule).
 
+**Implementation notes (2026-12-11):**
+- `oxipng` was evaluated and rejected: its `libdeflate-sys` C build fails under the default MSVC C mode without injected C11/atomics flags. PNG lossless optimize is a pure-Rust `png` re-encode (High compression, Adaptive filter) that publishes the smaller of original/re-encoded bytes — real sizes, no fake "optimized" claim.
+- HEIC/HEIF is not supported: `libheif` is LGPL-3.0 and is not bundled. AVIF input is also unsupported because `image`'s AVIF decoder requires dav1d/mp4parse, which are not bundled; AVIF output uses the bundled `ravif` encoder. Both directions produce explicit per-file errors instead of corrupt output.
+- SVG is input-only (resvg/usvg, rasterized at a user-chosen width or natural size). Animated WebP/APNG/GIF and multi-page TIFF are rejected before pixel decoding.
+- Metadata stripping is byte-level for JPEG/PNG/WebP so pixels and the ICC profile are untouched; EXIF/XMP/GPS/IPTC and PNG text chunks are removed.
+- Favicon output contains 16/32/48/256 px entries, never upscales a smaller source, and refuses to clobber an existing file.
+
 **Files:** `processing/imaging.rs` extensions, `commands/image.rs`, `src/features/tools/image-*/`.
 
 **Verification:** per-format decode/encode round-trips on generated fixtures; EXIF strip verification; crop dimension correctness; favicon ICO multi-size validity.
 
 **Acceptance:** all listed formats handled honestly (unsupported codec → clear per-file error, never silent corruption); CI green both OSes; new crates pass `cargo-deny`.
 
+**Verified (2026-12-11):** `cargo test` 222/222 (includes SVG rasterization at natural/requested width, GIF/TIFF/BMP round-trips, animated-GIF rejection, AVIF/HEIC error messages, AVIF encode brand, PNG metadata inspection, WebP EXIF prefix, favicon sizing/no-clobber, Base64 round-trip, cancel checkpoints); `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt --check` clean; `npm test` 174/174; `npm run build` clean. Real interactive UI walkthrough is still pending user confirmation. `cargo-deny` is not yet configured (scheduled for Milestone 20); licences were audited from each crate's manifest and recorded in `NOTICE`.
+
 **Risks:** C-toolchain friction for `libwebp-sys`/`ravif`/`libheif` on MSVC (mitigation: feature-gate, fall back to formats the pure-Rust `image` crate supports); SVG rasterization resolution choice exposed to user.
 
 ---
 
-### Milestone 10 — Audio Tools (planned)
+### Milestone 10 — Audio Tools (implemented)
 
-**Goal:** Audio format conversion, compression, trimming, metadata, and audio extraction.
+**Goal:** Audio format conversion, compression, trimming, metadata editing, and audio extraction from video.
 
-**Engine candidate: FFmpeg** — external executable (~100 MB), LGPL build recommended, provenance/licence audit required. **Opt-in feature pack, never in the core installer.** Download-on-demand vs bundled decision deferred (see Section 6.4).
+**Engine decision:** FFmpeg is used as an **external executable detected at runtime**, following the M8 LibreOffice pattern. OmniTools never bundles, downloads, or links FFmpeg/ffprobe, and no Cargo dependency wraps it. Discovery order is `OMNITOOLS_FFMPEG_PATH` (authoritative when set), `PATH`, then standard install locations; both `ffmpeg` and `ffprobe` must pass a `-version` probe. A missing engine produces a structured `AudioEngineInfo` and an honest banner with a retry action; the rest of the app is unaffected.
 
-**Tools:**
+**Tools (all five shipped):**
 
-1. **Audio Converter** — format conversion (MP3, WAV, OGG, FLAC, AAC… subject to FFmpeg build).
-2. **Audio Compress** — bitrate/sample-rate reduction.
-3. **Trim** — cut start/end; codec-dependent frame accuracy, stated honestly.
-4. **Metadata** — read/write ID3/Vorbis comments.
-5. **Audio Extraction** — extract audio track from video files (shared foundation with M11).
+1. **Audio Converter** — MP3 (`libmp3lame`), M4A (`aac`), OGG (`libvorbis`), WAV (`pcm_s16le`), FLAC (`flac`); the first audio stream is kept and video/subtitle/data streams are dropped.
+2. **Audio Compress** — 32–320 kbps target plus optional 8–192 kHz resample. Container rule: MP3→MP3, OGG/Opus→OGG, M4A/AAC→M4A, everything else→MP3 (the only honest way to shrink lossless or unsupported sources without pretending). Default 128 kbps.
+3. **Audio Trim** — shared start/end range in seconds, frame-accurate re-encode, source container preserved, `-trimmed` suffix. Real ffprobe durations are shown on idle rows; an end beyond a file simply stops at the real end, and an impossible range is rejected per file.
+4. **Audio Metadata** — ffprobe JSON reads format/codec/duration/bitrate/sample rate/channels and ID3/Vorbis-style tags; tag writes use `-c copy -map 0 -map_metadata 0` plus explicit `-metadata` pairs (an empty field clears that tag). Writable containers: MP3, OGG/OGA/Opus, FLAC, M4A/M4B, WAV; others are rejected with conversion guidance. Values apply to every queued file, prefilled once from the first readable file.
+5. **Audio Extraction** — video inputs only (MP4, MKV, MOV, AVI, WebM, FLV, WMV, TS, 3GP…), maps `0:a:0`, and writes any supported lossy/lossless output. Videos without an audio stream fail per file with FFmpeg's reason.
 
-**Files:** new `commands/audio.rs` shell over `std::process` ffmpeg invocations with scoped paths; `src/features/tools/audio-*/`.
+**Implementation notes (2026-12-11):**
 
-**Verification:** ffmpeg/ffprobe version check; deterministic output for fixed inputs; trim boundaries within codec limits; metadata round-trip.
+- `processing/exec.rs` — shared process runner (`run_command`, `hidden_command`, `stderr_tail`) with a 180-second timeout, real process kill on cancel, capture-to-file for ffprobe JSON, a bounded stderr tail, and a hidden console on Windows. `docconv.rs` was refactored onto it with M8 behavior preserved.
+- `processing/audio.rs` — pure, unit-tested core: engine discovery/probe, request validation (bitrate 32–320 kbps, sample rate 8000–192000 Hz, ordered trim range), exact FFmpeg argument builders, ffprobe parsing, output planning, staging outcomes, metadata inspection, and the sequential batch runner with cancellation checkpoints.
+- `commands/audio.rs` — thin shells: `audio_engine_info`, `audio_batch_files`, `audio_metadata`, `audio_cancel`. Progress payloads carry `outputPath`, input/output sizes, format, and `durationSeconds` (null when ffprobe cannot report one). The shared `StagingManager`, `save_converted`, `save_all_converted`, and `discard_staged` flow is reused unchanged; no new Tauri capabilities were added.
+- Frontend `src/features/tools/audio-shared/` — one `AudioBatchTool` workspace (engine banner, queue filtering, progress, staged saves, clear/discard) plus shared `AudioFormatFields`; five thin pages/manifests in `audio-convert`, `audio-compress`, `audio-trim`, `audio-metadata`, `audio-extract`. `FileQueue` now shows format and duration independently, and the queue store reconciles audio outcomes without fabricating image dimensions.
 
-**Acceptance:** conversion usable end-to-end when FFmpeg is present; missing FFmpeg → honest "feature pack not installed" error, core app unaffected.
+**Files:** `src-tauri/src/processing/exec.rs`, `src-tauri/src/processing/audio.rs`, `src-tauri/src/commands/audio.rs`, `src/features/tools/audio-shared/`, five `src/features/tools/audio-*/` folders, registry and `src/shared/fs/invoke.ts` additions.
 
-**Risks:** LGPL/GPL obligations if bundling FFmpeg (mitigation: detect system install or download-on-demand with licence notice); large binary inflates download — kept out of core.
+**Verification (real results, 2026-12-11, machine with FFmpeg 9.0.1 + ffprobe on PATH):**
+
+- `cargo test --lib` — **245 passed, 0 failed**, including 23 audio tests and real-FFmpeg end-to-end checks: WAV→FLAC conversion, trim, metadata write/read round-trip, and MP4→WAV extraction.
+- `cargo clippy --all-targets -- -D warnings` — clean.
+- `cargo fmt --check` — clean.
+- `npm test` — **200 passed, 0 failed** (audio shared helpers, five tool pages, and queue-store audio reconciliation).
+- `npm run build` (tsc strict + Vite) — clean.
+- The missing-FFmpeg path is covered by unit/UI tests (honest banner, disabled action, no batch invoke). Real interactive UI walkthrough is still pending user confirmation.
+
+**Acceptance:** all five tools usable end-to-end when FFmpeg is present — **met on this machine with a real system FFmpeg**; missing engine → honest error and disabled action, core unaffected — **met and tested**; outputs local-only, staged, and saveable through the shared flow — **met**; licence review recorded in `NOTICE` — **met**.
+
+**Risks:** encoder availability varies by FFmpeg build (mitigation: surface FFmpeg's own per-file error, never substitute silently); lossy re-encoding compounds quality loss on repeated compress/trim runs (stated in the UI); LGPL/GPL obligations if FFmpeg were ever bundled (mitigation: system-install only, nothing distributed); version drift may change tag/probe output (mitigation: tolerant JSON parsing and honest nulls).
 
 ---
 
-### Milestone 11 — Video Tools (planned)
+### Milestone 11 — Video Tools
 
-**Goal:** Video format conversion, compression, trimming, GIF, frame/audio extraction, metadata.
+**Goal:** Video format conversion, compression, trimming, GIF, frame extraction, metadata.
 
-**Engine candidate: FFmpeg** (same gating as M10 — opt-in feature pack, ~100 MB, core stays small).
+**Engine:** FFmpeg, using the same model established in M10 — runtime-detected **system install** of `ffmpeg`/`ffprobe`, never bundled, downloaded, or linked. Discovery and ffprobe JSON probing are shared in `processing/ffmpeg.rs`; `processing/audio.rs` re-exports the shared engine so the M10 contract is unchanged.
 
 **Tools:**
 
-1. **Video Converter** — format conversion.
-2. **Video Compress** — bitrate/resolution reduction.
-3. **Trim** — cut segments.
-4. **Video to GIF** — frame range → animated GIF.
-5. **Frame Extraction** — extract frames at timestamps/intervals.
-6. **Audio Extraction** — split audio track (shared with M10).
-7. **Metadata** — codec, resolution, duration, streams.
+1. **Video Converter** — MP4/MKV/MOV (H.264 + AAC), WebM (VP9 + Opus), AVI (MPEG-4 + MP3), with quality and resolution caps.
+2. **Video Compress** — always MP4 (H.264 + AAC), quality + optional resolution cap, `-compressed` suffix.
+3. **Video Trim** — re-encodes a precise start/end range, preserving the source container family, `-trimmed` suffix.
+4. **Video to GIF** — required range, 1–30 fps, optional width cap, real two-pass `palettegen`/`paletteuse`.
+5. **Frame Extraction** — every N seconds (0.1–3600, max ~2,000 frames/file) or 1–100 strictly ascending timestamps; PNG/JPEG (quality 2–31), staged as `<stem>_frames`.
+6. **Audio Extraction** — shared with M10 (`audio-extract`) and deliberately not duplicated.
+7. **Video Metadata** — read-only container/codec/resolution/duration/stream/tag report from ffprobe.
 
-**Files:** `commands/video.rs`, `src/features/tools/video-*/`.
+**Implementation notes (2026-12-11):**
 
-**Verification:** output plays (duration > 0, correct stream count); GIF animation produced from frame range; frame extraction timestamps accurate within keyframe limits.
+- `processing/ffmpeg.rs` — shared engine discovery (`OMNITOOLS_FFMPEG_PATH`, PATH scan, standard Windows/Linux install dirs, `-version` probe), `probe_json`, and `VIDEO_INPUT_EXTENSIONS`. No new dependencies.
+- `processing/video.rs` — pure, unit-tested core: request validation, probe parsing, output planning/naming (case-insensitive batch stems, sanitized names), exact FFmpeg argument builders, sequential batch runner with cancellation checkpoints, frame-bundle extraction, metadata reports, and honest failure when an encoder is absent. Resolution caps use `min(ih, N)` so a smaller source is never upscaled.
+- `commands/video.rs` — thin shells: `video_engine_info`, `video_batch_files`, `video_metadata`, `video_cancel`, and `video_save_frames`. File outputs reuse the shared `StagingManager` + `save_converted` / `save_all_converted` / `discard_staged` flow. Frame bundles are directories, so `video_save_frames` copies a staged bundle into a new `_1`/`_2`-uniquified subfolder of the chosen destination and removes partial copies on failure.
+- Frontend `src/features/tools/video-shared/` — one `VideoBatchTool` workspace (engine banner, queue filtering, progress, staged saves, clear/discard, frame-folder save) plus shared `VideoEncodingFields`; six thin pages/manifests. `FileQueue` shows real frame counts, and the queue store reconciles video outcomes without fabricating dimensions when ffprobe reports none.
+- Registry adds the six tools under `files`; `pickVideoDestination` and `pickDirectory` are the only new frontend wrappers. No new Tauri capabilities.
 
-**Acceptance:** honest per-file errors for unsupported codecs; feature-pack gating works; no video codecs bundled in core.
+**Files:** `src-tauri/src/processing/ffmpeg.rs`, `src-tauri/src/processing/video.rs`, `src-tauri/src/commands/video.rs`, `src/features/tools/video-shared/`, six `src/features/tools/video-*/` folders, registry plus queue-store/`FileQueue`/`invoke.ts` additions.
 
-**Risks:** same FFmpeg licensing/size risks as M10; H.264/AVC patent considerations if distributing binaries — prefer system FFmpeg or clear licence notice.
+**Verification (real results, 2026-12-11, machine with FFmpeg 9.0.1 + ffprobe on PATH):**
+
+- `cargo test --lib` — **285 passed, 0 failed**, including 35 `processing::video` tests (real-FFmpeg MP4→MKV conversion, compression, trim, GIF, interval/timestamp frame extraction, metadata) and 5 frame-bundle save tests (unique naming, byte-for-byte copy, empty/nested cleanup, missing destination).
+- `cargo clippy --all-targets -- -D warnings` — clean.
+- `cargo fmt --check` — clean.
+- `npm test` — **212 passed, 0 failed** (video queue reconciliation, converter, frame extraction, GIF, metadata).
+- `npm run build` (tsc strict + Vite) — clean.
+- The missing-FFmpeg path is covered by unit/UI tests (honest banner, disabled action, no batch invoke). Real interactive UI walkthrough is still pending user confirmation.
+
+**Acceptance:** all six video tools usable end-to-end when FFmpeg is present — **met on this machine with a real system FFmpeg**; honest per-file errors for unsupported/corrupt inputs and missing encoders — **met and tested**, FFmpeg's own reason is surfaced; missing engine → honest banner, disabled action, core unaffected — **met and tested**; no video codecs bundled, engine is a runtime-detected system install — **met**; outputs local-only, staged, and saveable through the shared flow (frame bundles via `video_save_frames`) — **met**; licence review updated in `NOTICE` — **met**.
+
+**Risks:** encoder availability varies by FFmpeg build (mitigation: surface FFmpeg's own per-file error, never substitute silently); lossy re-encoding compounds quality loss on repeated compress/trim runs (stated in the UI); GIF/file size can explode on long ranges (mitigation: fps/width bounds and a ~10,000-frame safety refusal); frame timestamps are subject to decoder/keyframe accuracy (stated honestly); LGPL/GPL obligations if FFmpeg were ever bundled (mitigation: system-install only, nothing distributed); version drift may change probe output (mitigation: tolerant JSON parsing and honest nulls).
 
 ---
 
@@ -917,7 +957,7 @@ Order: Image Converter → Batch Rename → PDF Merge → (optionally) PDF Split
 | LibreOffice version drift / headless quality (M8) | Medium | sample corpus; best-effort messaging; **no perfect PDF→DOCX reconstruction promise** |
 | PDFium binary size +4–5 MB, per-platform vendoring (M6/M7) | Medium | evaluation gate before render features; optional/not shipped if size budget fails |
 | Tesseract model downloads + consent (M17) | Medium | opt-in feature pack; downloads user-initiated only; documented in PRIVACY.md |
-| FFmpeg LGPL/GPL + ~100 MB external binary (M10/M11) | Medium | opt-in feature pack; core installer unaffected; detect system install preferred |
+| FFmpeg LGPL/GPL + ~100 MB external binary (M10/M11) | Medium | system install only; never bundled or downloaded, core installer unaffected; `NOTICE` records the runtime-executable decision |
 | RAR/unRAR exclusion (M13) | Low | unRAR licence not OSI-approved — do not integrate; unsupported status shown in UI |
 | Scanned vs native PDF confusion | Medium | explicit UI labels ("text layer found" / "scanned — OCR required"); OCR never silent |
 | PDF→DOCX reconstruction limits (M8) | Medium | document best-effort layout; manage expectations in UI and docs |

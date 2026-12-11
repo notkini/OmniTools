@@ -220,4 +220,180 @@ describe("queue store", () => {
     expect(adapters.listen).not.toHaveBeenCalled();
     expect(adapters.invoke).not.toHaveBeenCalled();
   });
+
+  it("reconciles audio outcomes with real duration and staged ids", async () => {
+    const captured: { handler: ((payload: unknown) => void) | null } = {
+      handler: null,
+    };
+    const invoke = vi.fn(async (command: string) => {
+      if (command !== "audio_batch_files") return undefined;
+      return [
+        {
+          kind: "completed",
+          path: "/a/song.wav",
+          outputPath: "/staging/song.mp3",
+          stagedFileId: "staged-audio-0",
+          inputSizeBytes: 2048,
+          outputSizeBytes: 1024,
+          format: "MP3",
+          durationSeconds: 42.5,
+        },
+        {
+          kind: "completed",
+          path: "/a/unknown.flac",
+          outputPath: "/staging/unknown.ogg",
+          stagedFileId: "staged-audio-1",
+          inputSizeBytes: 900,
+          outputSizeBytes: 400,
+          format: "OGG",
+          durationSeconds: null,
+        },
+      ];
+    });
+    const listen = vi.fn(
+      async (_event: string, handler: (payload: unknown) => void) => {
+        captured.handler = handler;
+        return () => undefined;
+      },
+    );
+    const store = createQueueStore({
+      invoke,
+      listen,
+      makeJobId: () => "audio-job-1",
+      command: "audio_batch_files",
+      cancelCommand: "audio_cancel",
+      progressEvent: "omnitools://audio-progress",
+    });
+    store.addPaths(["/a/song.wav", "/a/unknown.flac"]);
+
+    const runPromise = store.run({ request: { op: "convert", format: "mp3" } });
+    await Promise.resolve();
+    captured.handler?.({
+      jobId: "audio-job-1",
+      path: "/a/song.wav",
+      phase: "completed",
+      outputPath: "/staging/song.mp3",
+      outputSizeBytes: 1024,
+      format: "MP3",
+      durationSeconds: 42.5,
+    });
+    await runPromise;
+
+    expect(invoke).toHaveBeenCalledWith("audio_batch_files", {
+      jobId: "audio-job-1",
+      paths: ["/a/song.wav", "/a/unknown.flac"],
+      request: { op: "convert", format: "mp3" },
+    });
+
+    const { rows } = store.getState();
+    expect(rows[0]).toMatchObject({
+      status: "done",
+      outputPath: "/staging/song.mp3",
+      stagedFileId: "staged-audio-0",
+      sizeBytes: 1024,
+      format: "MP3",
+      durationSeconds: 42.5,
+    });
+    // Audio rows never receive fabricated image dimensions.
+    expect(rows[0]?.dimensions).toBeUndefined();
+    // A null duration stays unknown instead of becoming a fake zero.
+    expect(rows[1]).toMatchObject({
+      status: "done",
+      stagedFileId: "staged-audio-1",
+      sizeBytes: 400,
+      format: "OGG",
+    });
+    expect(rows[1]?.durationSeconds).toBeUndefined();
+    expect(rows[1]?.dimensions).toBeUndefined();
+  });
+
+  it("reconciles video outcomes, frame counts and null dimensions honestly", async () => {
+    const captured: { handler: ((payload: unknown) => void) | null } = {
+      handler: null,
+    };
+    const invoke = vi.fn(async (command: string) => {
+      if (command !== "video_batch_files") return undefined;
+      return [
+        {
+          kind: "completed",
+          path: "/v/clip.mp4",
+          outputPath: "/staging/clip.mkv",
+          stagedFileId: "staged-video-0",
+          inputSizeBytes: 4096,
+          outputSizeBytes: 2048,
+          format: "MKV",
+          width: 1920,
+          height: 1080,
+          durationSeconds: 12.5,
+          frameCount: null,
+        },
+        {
+          kind: "completed",
+          path: "/v/frames.mp4",
+          outputPath: "/staging/frames_frames",
+          stagedFileId: "staged-video-1",
+          inputSizeBytes: 1000,
+          outputSizeBytes: 4000,
+          format: "PNG frames",
+          width: null,
+          height: null,
+          durationSeconds: 2,
+          frameCount: 4,
+        },
+      ];
+    });
+    const listen = vi.fn(
+      async (_event: string, handler: (payload: unknown) => void) => {
+        captured.handler = handler;
+        return () => undefined;
+      },
+    );
+    const store = createQueueStore({
+      invoke,
+      listen,
+      makeJobId: () => "video-job-1",
+      command: "video_batch_files",
+      cancelCommand: "video_cancel",
+      progressEvent: "omnitools://video-progress",
+    });
+    store.addPaths(["/v/clip.mp4", "/v/frames.mp4"]);
+
+    const runPromise = store.run({ request: { op: "convert", format: "mkv" } });
+    await Promise.resolve();
+    captured.handler?.({
+      jobId: "video-job-1",
+      path: "/v/frames.mp4",
+      phase: "completed",
+      outputPath: "/staging/frames_frames",
+      outputSizeBytes: 4000,
+      format: "PNG frames",
+      width: null,
+      height: null,
+      durationSeconds: 2,
+      frameCount: 4,
+    });
+    await runPromise;
+
+    const { rows } = store.getState();
+    expect(rows[0]).toMatchObject({
+      status: "done",
+      outputPath: "/staging/clip.mkv",
+      stagedFileId: "staged-video-0",
+      sizeBytes: 2048,
+      format: "MKV",
+      dimensions: "1920 × 1080",
+      durationSeconds: 12.5,
+    });
+    expect(rows[0]?.frameCount).toBeUndefined();
+    // A frame bundle has a real count but no fabricated dimensions.
+    expect(rows[1]).toMatchObject({
+      status: "done",
+      stagedFileId: "staged-video-1",
+      format: "PNG frames",
+      frameCount: 4,
+      durationSeconds: 2,
+    });
+    expect(rows[1]?.dimensions).toBeUndefined();
+    expect(rows[1]?.durationSeconds).toBe(2);
+  });
 });

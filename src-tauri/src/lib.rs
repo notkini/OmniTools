@@ -37,6 +37,15 @@ pub fn run() {
             commands::docs::docs_engine_info,
             commands::docs::docs_batch_files,
             commands::docs::docs_cancel,
+            commands::audio::audio_engine_info,
+            commands::audio::audio_batch_files,
+            commands::audio::audio_cancel,
+            commands::audio::audio_metadata,
+            commands::video::video_engine_info,
+            commands::video::video_batch_files,
+            commands::video::video_cancel,
+            commands::video::video_metadata,
+            commands::video::video_save_frames,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

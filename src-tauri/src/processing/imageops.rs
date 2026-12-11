@@ -85,7 +85,10 @@ impl ImageExRequest {
                 .watermark
                 .as_ref()
                 .ok_or_else(|| {
-                    AppError::new(AppErrorCode::InvalidInput, "watermark settings are required")
+                    AppError::new(
+                        AppErrorCode::InvalidInput,
+                        "watermark settings are required",
+                    )
                 })?
                 .validate(),
             _ => Ok(()),
@@ -362,8 +365,10 @@ pub fn plan_jobs(
                             ),
                         )
                     })?;
-                    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)
-                    {
+                    if !matches!(
+                        format,
+                        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
+                    ) {
                         return Err(AppError::new(
                             AppErrorCode::InvalidInput,
                             "compression supports PNG, JPEG and WebP images",
@@ -372,9 +377,7 @@ pub fn plan_jobs(
                     ("-compressed", format.extension())
                 }
                 ImageExOp::Crop => ("-cropped", preserved_output_format(path).extension()),
-                ImageExOp::Watermark => {
-                    ("-watermarked", preserved_output_format(path).extension())
-                }
+                ImageExOp::Watermark => ("-watermarked", preserved_output_format(path).extension()),
                 ImageExOp::MetadataStrip => {
                     let format = input_format(path).ok_or_else(|| {
                         AppError::new(
@@ -385,8 +388,10 @@ pub fn plan_jobs(
                             ),
                         )
                     })?;
-                    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)
-                    {
+                    if !matches!(
+                        format,
+                        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
+                    ) {
                         return Err(AppError::new(
                             AppErrorCode::InvalidInput,
                             "metadata stripping supports JPEG, PNG and WebP images",
@@ -606,7 +611,9 @@ fn sniff_format(path: &Path) -> Option<ImageFormat> {
     if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
         return Some(ImageFormat::Ico);
     }
-    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && (bytes[8..12] == *b"avif" || bytes[8..12] == *b"avis")
+    if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && (bytes[8..12] == *b"avif" || bytes[8..12] == *b"avis")
     {
         return Some(ImageFormat::Avif);
     }
@@ -729,7 +736,10 @@ fn compress(
             format!("unsupported input format: {}", input.display()),
         )
     })?;
-    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) {
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
+    ) {
         return Err(AppError::new(
             AppErrorCode::InvalidInput,
             "compression supports PNG, JPEG and WebP images",
@@ -744,7 +754,8 @@ fn compress(
         ImageFormat::WebP => encode_webp_lossless_bytes(&img)?,
         _ => unreachable!("format checked above"),
     };
-    let original = std::fs::read(input).map_err(|error| AppError::from_io_with_path(&error, input))?;
+    let original =
+        std::fs::read(input).map_err(|error| AppError::from_io_with_path(&error, input))?;
     // Compression never grows a file: when re-encoding is larger, the original
     // bytes are kept untouched. This is real behaviour, reported via sizes.
     let bytes = if encoded.len() < original.len() {
@@ -871,10 +882,7 @@ pub fn crop_rect(
                     image_height,
                 )
             } else {
-                (
-                    image_width,
-                    (f64::from(image_width) / ratio).round() as u32,
-                )
+                (image_width, (f64::from(image_width) / ratio).round() as u32)
             };
             let width = width.clamp(1, image_width);
             let height = height.clamp(1, image_height);
@@ -929,8 +937,13 @@ fn watermark(
     }
 
     let format = preserved_output_format(input);
-    let output_size_bytes =
-        encode_and_publish(DynamicImage::ImageRgba8(base), format, output, Some(quality), cancel)?;
+    let output_size_bytes = encode_and_publish(
+        DynamicImage::ImageRgba8(base),
+        format,
+        output,
+        Some(quality),
+        cancel,
+    )?;
     Ok(Processed {
         format,
         width,
@@ -964,10 +977,10 @@ fn font_size_px(min_dimension: u32, percent: f64) -> f32 {
 
 fn candidate_font_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Ok(custom) = std::env::var("OMNITOOLS_FONT_PATH") {
-        if !custom.trim().is_empty() {
-            paths.push(PathBuf::from(custom));
-        }
+    if let Ok(custom) = std::env::var("OMNITOOLS_FONT_PATH")
+        && !custom.trim().is_empty()
+    {
+        paths.push(PathBuf::from(custom));
     }
     #[cfg(target_os = "windows")]
     {
@@ -1008,12 +1021,7 @@ fn load_system_font() -> Result<FontArc, AppError> {
     ))
 }
 
-fn anchor_offset(
-    canvas: u32,
-    item: u32,
-    factor: f64,
-    margin: u32,
-) -> i64 {
+fn anchor_offset(canvas: u32, item: u32, factor: f64, margin: u32) -> i64 {
     if item >= canvas {
         return 0;
     }
@@ -1078,14 +1086,13 @@ fn draw_image_watermark(
             "watermark image has no pixels",
         ));
     }
-    let mut target_height =
-        ((f64::from(target_width) * f64::from(stamp_height) / f64::from(stamp_width)).round()
-            as u32)
-            .max(1);
+    let mut target_height = ((f64::from(target_width) * f64::from(stamp_height)
+        / f64::from(stamp_width))
+    .round() as u32)
+        .max(1);
     let target_width = if target_height > base_height {
-        let scaled = ((f64::from(base_height) * f64::from(target_width)
-            / f64::from(target_height))
-        .round() as u32)
+        let scaled = ((f64::from(base_height) * f64::from(target_width) / f64::from(target_height))
+            .round() as u32)
             .max(1);
         target_height = base_height;
         scaled
@@ -1130,8 +1137,7 @@ fn composite_over(base: &mut RgbaImage, overlay: &RgbaImage, x: i64, y: i64, opa
         for channel in 0..3 {
             let src = f32::from(pixel[channel]);
             let dst_channel = f32::from(dst[channel]);
-            let value =
-                (src * src_alpha + dst_channel * dst_alpha * (1.0 - src_alpha)) / out_alpha;
+            let value = (src * src_alpha + dst_channel * dst_alpha * (1.0 - src_alpha)) / out_alpha;
             dst[channel] = value.round().clamp(0.0, 255.0) as u8;
         }
         dst[3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -1271,7 +1277,8 @@ fn inspect_one(path: &Path) -> MetadataReport {
 
 fn image_dimensions(path: &Path) -> Result<(u32, u32), AppError> {
     if matches!(input_format(path), Some(ImageFormat::Svg)) {
-        let data = std::fs::read(path).map_err(|error| AppError::from_io_with_path(&error, path))?;
+        let data =
+            std::fs::read(path).map_err(|error| AppError::from_io_with_path(&error, path))?;
         let options = resvg::usvg::Options {
             resources_dir: path.parent().map(|parent| parent.to_path_buf()),
             ..resvg::usvg::Options::default()
@@ -1373,10 +1380,12 @@ fn collect_png_metadata(bytes: &[u8], entries: &mut Vec<MetadataEntry>) {
     let mut pos = 8usize;
     let mut found_any = false;
     while pos + 8 <= bytes.len() {
-        let length =
-            u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap_or([0; 4])) as usize;
+        let length = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap_or([0; 4])) as usize;
         let kind = &bytes[pos + 4..pos + 8];
-        let Some(end) = pos.checked_add(12).and_then(|value| value.checked_add(length)) else {
+        let Some(end) = pos
+            .checked_add(12)
+            .and_then(|value| value.checked_add(length))
+        else {
             break;
         };
         if end > bytes.len() {
@@ -1458,7 +1467,10 @@ fn collect_webp_metadata(bytes: &[u8], entries: &mut Vec<MetadataEntry>) {
         let kind = &bytes[pos..pos + 4];
         let length =
             u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap_or([0; 4])) as usize;
-        let Some(end) = pos.checked_add(8).and_then(|value| value.checked_add(length)) else {
+        let Some(end) = pos
+            .checked_add(8)
+            .and_then(|value| value.checked_add(length))
+        else {
             break;
         };
         if end > bytes.len() {
@@ -1530,8 +1542,7 @@ fn jpeg_app_payloads(bytes: &[u8]) -> Vec<&[u8]> {
         if marker_pos + 2 >= bytes.len() {
             break;
         }
-        let length =
-            u16::from_be_bytes([bytes[marker_pos + 1], bytes[marker_pos + 2]]) as usize;
+        let length = u16::from_be_bytes([bytes[marker_pos + 1], bytes[marker_pos + 2]]) as usize;
         if length < 2 || marker_pos + 1 + length > bytes.len() {
             break;
         }
@@ -1599,15 +1610,17 @@ fn strip_metadata_file(
             format!("unsupported input format: {}", input.display()),
         )
     })?;
-    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) {
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
+    ) {
         return Err(AppError::new(
             AppErrorCode::InvalidInput,
             "metadata stripping supports JPEG, PNG and WebP images",
         ));
     }
     let (width, height) = image_dimensions(input)?;
-    let bytes =
-        std::fs::read(input).map_err(|error| AppError::from_io_with_path(&error, input))?;
+    let bytes = std::fs::read(input).map_err(|error| AppError::from_io_with_path(&error, input))?;
     if cancel.load(Ordering::Relaxed) {
         return Err(canceled_error());
     }
@@ -1682,8 +1695,7 @@ pub fn strip_jpeg(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
         if marker_pos + 2 >= bytes.len() {
             return Err(corrupt("JPEG"));
         }
-        let length =
-            u16::from_be_bytes([bytes[marker_pos + 1], bytes[marker_pos + 2]]) as usize;
+        let length = u16::from_be_bytes([bytes[marker_pos + 1], bytes[marker_pos + 2]]) as usize;
         if length < 2 || marker_pos + 1 + length > bytes.len() {
             return Err(corrupt("JPEG"));
         }
@@ -1709,10 +1721,12 @@ pub fn strip_png(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
     let mut pos = 8usize;
     let mut saw_end = false;
     while pos + 8 <= bytes.len() {
-        let length =
-            u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap_or([0; 4])) as usize;
+        let length = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap_or([0; 4])) as usize;
         let kind = &bytes[pos + 4..pos + 8];
-        let Some(end) = pos.checked_add(12).and_then(|value| value.checked_add(length)) else {
+        let Some(end) = pos
+            .checked_add(12)
+            .and_then(|value| value.checked_add(length))
+        else {
             return Err(corrupt("PNG"));
         };
         if end > bytes.len() {
@@ -1743,9 +1757,12 @@ pub fn strip_webp(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
     let mut pos = 12usize;
     while pos + 8 <= bytes.len() {
         let kind = &bytes[pos..pos + 4];
-        let length = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap_or([0; 4]))
-            as usize;
-        let Some(end) = pos.checked_add(8).and_then(|value| value.checked_add(length)) else {
+        let length =
+            u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap_or([0; 4])) as usize;
+        let Some(end) = pos
+            .checked_add(8)
+            .and_then(|value| value.checked_add(length))
+        else {
             return Err(corrupt("WebP"));
         };
         if end > bytes.len() {
@@ -1808,15 +1825,12 @@ fn favicon(input: &Path, output: &Path, cancel: &AtomicBool) -> Result<Processed
         if cancel.load(Ordering::Relaxed) {
             return Err(canceled_error());
         }
-        let resized = image::imageops::resize(
-            &square,
-            size,
-            size,
-            image::imageops::FilterType::Lanczos3,
-        );
+        let resized =
+            image::imageops::resize(&square, size, size, image::imageops::FilterType::Lanczos3);
         let icon = ico::IconImage::from_rgba_data(size, size, resized.into_raw());
-        let entry = ico::IconDirEntry::encode(&icon)
-            .map_err(|error| AppError::new(AppErrorCode::Io, format!("ICO encode failed: {error}")))?;
+        let entry = ico::IconDirEntry::encode(&icon).map_err(|error| {
+            AppError::new(AppErrorCode::Io, format!("ICO encode failed: {error}"))
+        })?;
         directory.add_entry(entry);
     }
 
@@ -1985,7 +1999,12 @@ fn decoded_image_info(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), AppError>
     }
     let reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|error| AppError::new(AppErrorCode::InvalidInput, format!("decode failed: {error}")))?;
+        .map_err(|error| {
+            AppError::new(
+                AppErrorCode::InvalidInput,
+                format!("decode failed: {error}"),
+            )
+        })?;
     let (width, height) = reader.into_dimensions().map_err(|error| {
         AppError::new(
             AppErrorCode::InvalidInput,
@@ -2032,8 +2051,8 @@ fn sniff_bytes_format(bytes: &[u8]) -> Option<ImageFormat> {
 }
 
 fn decoded_extension(path: &Path) -> Result<&'static str, AppError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| AppError::from_io_with_path(&error, path))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|error| AppError::from_io_with_path(&error, path))?;
     let bytes = decode_base64_text(&text)?;
     let (format, _, _) = decoded_image_info(&bytes)?;
     Ok(format.extension())
@@ -2094,9 +2113,7 @@ mod tests {
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
             let mut writer = encoder.write_header().expect("header");
-            writer
-                .write_image_data(&[255u8; 16])
-                .expect("pixels");
+            writer.write_image_data(&[255u8; 16]).expect("pixels");
             writer.finish().expect("finish");
         }
         let text_payload = b"Comment\0hello";
@@ -2104,8 +2121,7 @@ mod tests {
         with_text.extend_from_slice(&png_bytes[0..8]);
         let mut pos = 8usize;
         while pos + 12 <= png_bytes.len() {
-            let length =
-                u32::from_be_bytes(png_bytes[pos..pos + 4].try_into().unwrap()) as usize;
+            let length = u32::from_be_bytes(png_bytes[pos..pos + 4].try_into().unwrap()) as usize;
             let end = pos + 12 + length;
             let kind = &png_bytes[pos + 4..pos + 8];
             if kind == b"IEND" {
@@ -2173,7 +2189,10 @@ mod tests {
 
     #[test]
     fn hex_color_parses_and_rejects_bad_values() {
-        assert_eq!(parse_hex_color(Some("#1a2B3c")).expect("color"), [0x1A, 0x2B, 0x3C]);
+        assert_eq!(
+            parse_hex_color(Some("#1a2B3c")).expect("color"),
+            [0x1A, 0x2B, 0x3C]
+        );
         assert!(parse_hex_color(Some("red")).is_err());
     }
 
@@ -2219,9 +2238,7 @@ mod tests {
                 encoder.set_color(png::ColorType::Rgba);
                 encoder.set_depth(png::BitDepth::Eight);
                 let mut writer = encoder.write_header().expect("header");
-                writer
-                    .write_image_data(&[255u8; 16])
-                    .expect("pixels");
+                writer.write_image_data(&[255u8; 16]).expect("pixels");
                 writer.finish().expect("finish");
             }
             encoder_bytes
@@ -2271,13 +2288,12 @@ mod tests {
         let first = plans[0].as_ref().expect("first");
         let second = plans[1].as_ref().expect("second");
         assert_ne!(first.output_path, second.output_path);
-        assert_eq!(first.output_path.extension().and_then(|e| e.to_str()), Some("png"));
-
-        let plans = plan_jobs(
-            &[PathBuf::from("scan.tiff")],
-            Path::new("out"),
-            &request,
+        assert_eq!(
+            first.output_path.extension().and_then(|e| e.to_str()),
+            Some("png")
         );
+
+        let plans = plan_jobs(&[PathBuf::from("scan.tiff")], Path::new("out"), &request);
         assert!(plans[0].is_err());
     }
 
@@ -2462,8 +2478,8 @@ mod tests {
         let path = dir.path().join("tagged.png");
         std::fs::write(&path, png_with_text_chunk()).expect("write png");
         let cancel = AtomicBool::new(true);
-        let error = strip_metadata_file(&path, &dir.path().join("out.png"), &cancel)
-            .expect_err("canceled");
+        let error =
+            strip_metadata_file(&path, &dir.path().join("out.png"), &cancel).expect_err("canceled");
         assert_eq!(error.code, AppErrorCode::Canceled);
     }
 }

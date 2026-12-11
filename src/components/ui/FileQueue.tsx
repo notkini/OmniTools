@@ -12,10 +12,14 @@ export interface FileQueueItem {
   status: FileItemStatus;
   /** Human-formatted size, e.g. "8.4 MB". Optional per row. */
   size?: string;
-  /** Image format, e.g. "PNG", "JPEG", "WebP". Optional per row. */
+  /** Media format, e.g. "PNG", "JPEG", "MP3". Optional per row. */
   format?: string;
   /** Image dimensions, e.g. "1920 × 1080". Optional per row. */
   dimensions?: string;
+  /** Real audio/video duration, e.g. "3:42". Optional per row. */
+  duration?: string;
+  /** Real extracted frame count for video frame bundles. */
+  frameCount?: number;
   /** Lowercase hex SHA-256, shown once computed (File Hasher). */
   hex?: string;
   /** Opaque staged-file id for save operations (Image Converter). */
@@ -91,8 +95,19 @@ export function FileQueue({ items, onCopyHex, onCopyPath, onSave, onRemove }: Fi
           )}
           <span className="file-queue-cell">
             <span className="file-name">{item.name}</span>
-            {item.format && item.dimensions ? (
-              <span className="file-meta">{item.format} · {item.dimensions}</span>
+            {item.format || item.dimensions || item.duration || item.frameCount !== undefined ? (
+              <span className="file-meta">
+                {[
+                  item.format,
+                  item.dimensions,
+                  item.duration,
+                  item.frameCount !== undefined
+                    ? `${item.frameCount} frame${item.frameCount === 1 ? "" : "s"}`
+                    : undefined,
+                ]
+                  .filter((part): part is string => part !== undefined && part !== "")
+                  .join(" · ")}
+              </span>
             ) : null}
             {item.message ? (
               <span className="file-error" role="alert">

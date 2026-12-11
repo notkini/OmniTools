@@ -17,8 +17,8 @@ use crate::processing::imageops::{
 use crate::processing::imaging::{ImageHooks, ImageOutcome};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::sync::PoisonError;
+use std::sync::atomic::AtomicBool;
 use tauri::Emitter;
 
 /// Runs one advanced-image batch (compress, crop, watermark, metadata strip,

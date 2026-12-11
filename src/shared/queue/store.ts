@@ -21,10 +21,14 @@ export interface QueueRow {
   status: QueueStatus;
   hex?: string;
   sizeBytes?: number;
-  /** Image format, e.g. "PNG", "JPEG", "WebP". Optional per row. */
+  /** Media format, e.g. "PNG", "JPEG", "MP3". Optional per row. */
   format?: string;
   /** Image dimensions, e.g. "1920 × 1080". Optional per row. */
   dimensions?: string;
+  /** Real output duration in seconds (audio/video tools). Optional per row. */
+  durationSeconds?: number;
+  /** Real extracted frame count (video frame bundles). Optional per row. */
+  frameCount?: number;
   /** Opaque staged-file id for save operations (Image Converter).
    * Mirrors Rust's `stagedFileId` wire field. */
   stagedFileId?: string;
@@ -106,6 +110,75 @@ export type ImageOutcome =
       format: string;
       width: number;
       height: number;
+    }
+  | { kind: "failed"; path: string; error: { code: AppErrorCode; message: string } }
+  | { kind: "canceled"; path: string };
+
+/** Wire shape of `omnitools://audio-progress` payloads. */
+export interface AudioProgressPayload {
+  jobId: string;
+  path: string;
+  phase: "started" | "completed" | "error" | "canceled";
+  inputSizeBytes?: number;
+  outputSizeBytes?: number;
+  outputPath?: string;
+  format?: string;
+  /** Real output duration; null when ffprobe cannot determine it. */
+  durationSeconds?: number | null;
+  code?: string;
+  message?: string;
+}
+
+/** Wire shape of `audio_batch_files`' authoritative return value
+ * (Rust `AudioOutcome`: tag "kind", camelCase fields). */
+export type AudioOutcome =
+  | {
+      kind: "completed";
+      path: string;
+      outputPath: string;
+      stagedFileId: string;
+      inputSizeBytes: number;
+      outputSizeBytes: number;
+      format: string;
+      durationSeconds: number | null;
+    }
+  | { kind: "failed"; path: string; error: { code: AppErrorCode; message: string } }
+  | { kind: "canceled"; path: string };
+
+/** Wire shape of `omnitools://video-progress` payloads. */
+export interface VideoProgressPayload {
+  jobId: string;
+  path: string;
+  phase: "started" | "completed" | "error" | "canceled";
+  inputSizeBytes?: number;
+  outputSizeBytes?: number;
+  outputPath?: string;
+  format?: string;
+  /** Real output dimensions; null when ffprobe cannot determine them. */
+  width?: number | null;
+  height?: number | null;
+  durationSeconds?: number | null;
+  /** Present for frame bundles (the staged output is a directory). */
+  frameCount?: number | null;
+  code?: string;
+  message?: string;
+}
+
+/** Wire shape of `video_batch_files`' authoritative return value
+ * (Rust `VideoOutcome`: tag "kind", camelCase fields). */
+export type VideoOutcome =
+  | {
+      kind: "completed";
+      path: string;
+      outputPath: string;
+      stagedFileId: string;
+      inputSizeBytes: number;
+      outputSizeBytes: number;
+      format: string;
+      width: number | null;
+      height: number | null;
+      durationSeconds: number | null;
+      frameCount: number | null;
     }
   | { kind: "failed"; path: string; error: { code: AppErrorCode; message: string } }
   | { kind: "canceled"; path: string };
@@ -276,7 +349,13 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
             jobId: runJobId,
             paths,
             ...extraArgs,
-        })) as readonly (ImageOutcome | PdfOutcome | DocOutcome)[];
+        })) as readonly (
+          | ImageOutcome
+          | PdfOutcome
+          | DocOutcome
+          | AudioOutcome
+          | VideoOutcome
+        )[];
         reconcile(pendingRows, outcomes, paths);
         phase = "finished";
       } catch (error) {
@@ -322,7 +401,13 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
   };
 
   const applyProgress = (
-    event: HashProgressPayload | ImageProgressPayload | PdfProgressPayload | DocProgressPayload,
+    event:
+      | HashProgressPayload
+      | ImageProgressPayload
+      | PdfProgressPayload
+      | DocProgressPayload
+      | AudioProgressPayload
+      | VideoProgressPayload,
   ) => {
     switch (event.phase) {
       case "started":
@@ -337,6 +422,49 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
             // PDF progress carries no output metadata — completed rows
             // reconcile from the command's authoritative return value.
             return { ...row, status: "done", message: undefined };
+          }
+          if ("frameCount" in event) {
+            // Video progress — dimensions only when ffprobe reported both,
+            // frame counts only when the backend actually extracted frames.
+            // Nothing is fabricated.
+            const video = event as VideoProgressPayload;
+            return {
+              ...row,
+              status: "done",
+              outputPath: video.outputPath,
+              sizeBytes: video.outputSizeBytes,
+              format: video.format,
+              ...(typeof video.width === "number" &&
+              typeof video.height === "number"
+                ? { dimensions: `${video.width} × ${video.height}` }
+                : {}),
+              durationSeconds:
+                typeof video.durationSeconds === "number"
+                  ? video.durationSeconds
+                  : undefined,
+              frameCount:
+                typeof video.frameCount === "number"
+                  ? video.frameCount
+                  : undefined,
+              message: undefined,
+            };
+          }
+          if ("durationSeconds" in event) {
+            // Audio progress — duration is the honest row fact, never
+            // fabricated image dimensions.
+            const audio = event as AudioProgressPayload;
+            return {
+              ...row,
+              status: "done",
+              outputPath: audio.outputPath,
+              sizeBytes: audio.outputSizeBytes,
+              format: audio.format,
+              durationSeconds:
+                typeof audio.durationSeconds === "number"
+                  ? audio.durationSeconds
+                  : undefined,
+              message: undefined,
+            };
           }
           return {
             ...row,
@@ -376,7 +504,14 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
   /** Final authoritative reconciliation from the command's return value. */
   const reconcile = (
     pendingRows: readonly QueueRow[],
-    outcomes: readonly (HashOutcome | ImageOutcome | PdfOutcome | DocOutcome)[],
+    outcomes: readonly (
+      | HashOutcome
+      | ImageOutcome
+      | PdfOutcome
+      | DocOutcome
+      | AudioOutcome
+      | VideoOutcome
+    )[],
     batchPaths: readonly string[],
   ) => {
     const reported = new Set<string>();
@@ -403,6 +538,46 @@ export function createQueueStore(options: QueueStoreOptions): QueueStore {
           };
         }
         if (outcome.kind === "completed") {
+          if ("frameCount" in outcome) {
+            // VideoOutcome — real dimensions/frame counts, nullable fields.
+            return {
+              ...row,
+              status: "done",
+              outputPath: outcome.outputPath,
+              stagedFileId: outcome.stagedFileId,
+              sizeBytes: outcome.outputSizeBytes,
+              format: outcome.format,
+              ...(typeof outcome.width === "number" &&
+              typeof outcome.height === "number"
+                ? { dimensions: `${outcome.width} × ${outcome.height}` }
+                : {}),
+              durationSeconds:
+                typeof outcome.durationSeconds === "number"
+                  ? outcome.durationSeconds
+                  : undefined,
+              frameCount:
+                typeof outcome.frameCount === "number"
+                  ? outcome.frameCount
+                  : undefined,
+              message: undefined,
+            };
+          }
+          if ("durationSeconds" in outcome) {
+            // AudioOutcome — real duration, no width/height.
+            return {
+              ...row,
+              status: "done",
+              outputPath: outcome.outputPath,
+              stagedFileId: outcome.stagedFileId,
+              sizeBytes: outcome.outputSizeBytes,
+              format: outcome.format,
+              durationSeconds:
+                typeof outcome.durationSeconds === "number"
+                  ? outcome.durationSeconds
+                  : undefined,
+              message: undefined,
+            };
+          }
           if ("outputPath" in outcome && "stagedFileId" in outcome) {
             // ImageOutcome — camelCase wire fields (see type above). The
             // stagedFileId MUST reach the row: save buttons key on it.
